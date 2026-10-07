@@ -6,7 +6,6 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.glance.Button
 import androidx.glance.ButtonDefaults
@@ -14,15 +13,17 @@ import androidx.glance.GlanceId
 import androidx.glance.GlanceModifier
 import androidx.glance.GlanceTheme
 import androidx.glance.action.ActionParameters
-import androidx.glance.action.actionParametersOf
 import androidx.glance.action.actionStartActivity
 import androidx.glance.action.clickable
 import androidx.glance.appwidget.GlanceAppWidget
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.GlanceAppWidgetReceiver
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.action.ActionCallback
 import androidx.glance.appwidget.action.actionRunCallback
 import androidx.glance.appwidget.cornerRadius
+import androidx.glance.appwidget.lazy.LazyColumn
+import androidx.glance.appwidget.lazy.items
 import androidx.glance.appwidget.provideContent
 import androidx.glance.appwidget.state.updateAppWidgetState
 import androidx.glance.appwidget.updateAll
@@ -44,116 +45,203 @@ import androidx.glance.text.FontWeight
 import androidx.glance.text.Text
 import androidx.glance.text.TextStyle
 import com.m3.widget.glance.MainActivity
+import com.m3.widget.glance.data.TimeSyncBotApiClient
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+import java.util.Locale
+
+@Serializable
+data class WidgetLessonItem(
+    val pairNumber: Int?,
+    val time: String,
+    val subject: String,
+    val classType: String?,
+    val location: String?,
+    val groupOrTeacher: String?
+)
 
 /**
- * Modern Material 3 interactive Home Screen Widget using Jetpack Glance.
- *
- * Demonstrates:
- * - GlanceTheme with Material You dynamic color system.
- * - Responsive SizeMode.Responsive with Small, Medium, and Large breakpoints.
- * - Interactive actionRunCallback for in-widget state mutations without opening the app.
- * - Native NDK/C++ integration via JNI.
+ * Material 3 Jetpack Glance Curriculum & Schedule Widget.
+ * Fetches real academic schedule and curriculum from TimeSyncBot REST API.
  */
 class M3GlanceWidget : GlanceAppWidget() {
 
     override val stateDefinition: GlanceStateDefinition<*> = PreferencesGlanceStateDefinition
 
-    // Responsive breakpoints: 2x2, 4x2, 4x4
     override val sizeMode: SizeMode = SizeMode.Responsive(
         setOf(
-            DpSize(120.dp, 100.dp), // Compact / 2x2
-            DpSize(250.dp, 100.dp), // Medium / 4x2
-            DpSize(250.dp, 250.dp)  // Expanded / 4x4
+            DpSize(150.dp, 120.dp), // 2x2 compact
+            DpSize(260.dp, 120.dp), // 4x2 standard
+            DpSize(260.dp, 260.dp)  // 4x4 multi-pair
         )
     )
 
     companion object {
-        val KEY_COUNTER = intPreferencesKey("widget_counter")
-        val KEY_TITLE = stringPreferencesKey("widget_title")
-        val KEY_SUBTITLE = stringPreferencesKey("widget_subtitle")
-        val KEY_LAST_UPDATED = stringPreferencesKey("widget_last_updated")
+        val KEY_TARGET_TYPE = stringPreferencesKey("target_type") // "TEACHER" or "GROUP"
+        val KEY_TARGET_NAME = stringPreferencesKey("target_name") // e.g. "Долженкова М.Л."
+        val KEY_SUBTITLE = stringPreferencesKey("subtitle")
+        val KEY_DATE_STR = stringPreferencesKey("date_str")
+        val KEY_LESSONS_JSON = stringPreferencesKey("lessons_json")
+        val KEY_STATUS_MSG = stringPreferencesKey("status_msg")
 
-        suspend fun updateWidget(
+        private val json = Json { ignoreUnknownKeys = true }
+
+        suspend fun syncWidgetData(
             context: Context,
-            title: String? = null,
-            subtitle: String? = null
+            targetName: String,
+            isTeacher: Boolean = true
         ) {
-            val widget = M3GlanceWidget()
-            val glanceIds = androidx.glance.appwidget.GlanceAppWidgetManager(context)
-                .getGlanceIds(M3GlanceWidget::class.java)
+            val type = if (isTeacher) "TEACHER" else "GROUP"
+            try {
+                val today = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
+                val items = mutableListOf<WidgetLessonItem>()
+                var subtitle = ""
 
-            glanceIds.forEach { glanceId ->
-                updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-                    prefs.toMutablePreferences().apply {
-                        title?.let { this[KEY_TITLE] = it }
-                        subtitle?.let { this[KEY_SUBTITLE] = it }
+                if (isTeacher) {
+                    val resp = TimeSyncBotApiClient.getTeacherSchedule(targetName, days = 2)
+                    subtitle = resp.department ?: "ВятГУ"
+                    // Get today's lessons, or tomorrow's if today is empty
+                    val daySchedule = resp.schedule.firstOrNull { it.lessons.isNotEmpty() }
+                        ?: resp.schedule.firstOrNull()
+
+                    daySchedule?.lessons?.forEach { l ->
+                        val loc = when {
+                            l.building != null && l.room != null -> "${l.building}-${l.room}"
+                            l.room != null -> "ауд. ${l.room}"
+                            else -> null
+                        }
+                        val timeStr = if (l.startTime != null && l.endTime != null) {
+                            "${l.startTime}-${l.endTime}"
+                        } else l.startTime ?: ""
+
+                        items.add(
+                            WidgetLessonItem(
+                                pairNumber = l.pairNumber,
+                                time = timeStr,
+                                subject = l.subject,
+                                classType = l.classType,
+                                location = loc,
+                                groupOrTeacher = l.groupName
+                            )
+                        )
+                    }
+                } else {
+                    val resp = TimeSyncBotApiClient.getGroupSchedule(targetName, days = 2)
+                    subtitle = "Группа $targetName"
+                    val daySchedule = resp.schedule.firstOrNull { it.lessons.isNotEmpty() }
+                        ?: resp.schedule.firstOrNull()
+
+                    daySchedule?.lessons?.forEach { l ->
+                        val loc = when {
+                            l.building != null && l.room != null -> "${l.building}-${l.room}"
+                            l.room != null -> "ауд. ${l.room}"
+                            else -> null
+                        }
+                        items.add(
+                            WidgetLessonItem(
+                                pairNumber = l.pairNumber,
+                                time = "${l.startTime}-${l.endTime}",
+                                subject = l.subject,
+                                classType = l.classType,
+                                location = loc,
+                                groupOrTeacher = l.teacher
+                            )
+                        )
                     }
                 }
+
+                val itemsJson = json.encodeToString(items)
+                val manager = GlanceAppWidgetManager(context)
+                val glanceIds = manager.getGlanceIds(M3GlanceWidget::class.java)
+
+                glanceIds.forEach { glanceId ->
+                    updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
+                        prefs.toMutablePreferences().apply {
+                            this[KEY_TARGET_TYPE] = type
+                            this[KEY_TARGET_NAME] = targetName
+                            this[KEY_SUBTITLE] = subtitle
+                            this[KEY_DATE_STR] = today
+                            this[KEY_LESSONS_JSON] = itemsJson
+                            this[KEY_STATUS_MSG] = if (items.isEmpty()) "Пар нет 🎉" else "Пар: ${items.size}"
+                        }
+                    }
+                }
+                M3GlanceWidget().updateAll(context)
+            } catch (e: Exception) {
+                e.printStackTrace()
             }
-            widget.updateAll(context)
         }
     }
 
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val nativeGreeting = try {
-            NativeWidgetDataProvider.getNativeGreeting()
-        } catch (e: Throwable) {
-            "Material 3 Glance Widget"
-        }
-
         provideContent {
             GlanceTheme {
                 val prefs = currentState<Preferences>()
-                val counter = prefs[KEY_COUNTER] ?: 0
-                val title = prefs[KEY_TITLE] ?: "M3 Ambient Hub"
-                val subtitle = prefs[KEY_SUBTITLE] ?: nativeGreeting
+                val targetName = prefs[KEY_TARGET_NAME] ?: "Долженкова М.Л."
+                val targetType = prefs[KEY_TARGET_TYPE] ?: "TEACHER"
+                val subtitle = prefs[KEY_SUBTITLE] ?: "Кафедра ЭВМ / Центр ИИ"
+                val dateStr = prefs[KEY_DATE_STR] ?: LocalDate.now().toString()
+                val statusMsg = prefs[KEY_STATUS_MSG] ?: "Расписание ВятГУ"
+                val rawJson = prefs[KEY_LESSONS_JSON]
 
-                WidgetRoot(
-                    title = title,
+                val lessons = try {
+                    if (!rawJson.isNullOrBlank()) {
+                        json.decodeFromString<List<WidgetLessonItem>>(rawJson)
+                    } else emptyList()
+                } catch (e: Exception) {
+                    emptyList()
+                }
+
+                WidgetLayout(
+                    targetName = targetName,
+                    targetType = targetType,
                     subtitle = subtitle,
-                    counter = counter
+                    dateStr = dateStr,
+                    statusMsg = statusMsg,
+                    lessons = lessons
                 )
             }
         }
     }
 
     @Composable
-    private fun WidgetRoot(
-        title: String,
+    private fun WidgetLayout(
+        targetName: String,
+        targetType: String,
         subtitle: String,
-        counter: Int
+        dateStr: String,
+        statusMsg: String,
+        lessons: List<WidgetLessonItem>
     ) {
         Box(
             modifier = GlanceModifier
                 .fillMaxSize()
                 .background(GlanceTheme.colors.surface)
                 .cornerRadius(24.dp)
-                .padding(16.dp)
-                .clickable(actionStartActivity<MainActivity>()),
-            contentAlignment = Alignment.Center
+                .padding(14.dp)
+                .clickable(actionStartActivity<MainActivity>())
         ) {
-            Column(
-                modifier = GlanceModifier.fillMaxSize(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalAlignment = Alignment.Start
-            ) {
-                // Header badge
+            Column(modifier = GlanceModifier.fillMaxSize()) {
+                // Top Header Row
                 Row(
                     modifier = GlanceModifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalAlignment = Alignment.Start
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    // Type Badge
                     Box(
                         modifier = GlanceModifier
                             .background(GlanceTheme.colors.primaryContainer)
-                            .cornerRadius(12.dp)
-                            .padding(horizontal = 8.dp, vertical = 4.dp)
+                            .cornerRadius(10.dp)
+                            .padding(horizontal = 8.dp, vertical = 3.dp)
                     ) {
                         Text(
-                            text = "M3 GLANCE",
+                            text = if (targetType == "TEACHER") "👨‍🏫 ПРЕПОДАВАТЕЛЬ" else "🎓 ГРУППА",
                             style = TextStyle(
                                 color = GlanceTheme.colors.onPrimaryContainer,
-                                fontSize = 11.sp,
+                                fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
                         )
@@ -161,67 +249,144 @@ class M3GlanceWidget : GlanceAppWidget() {
 
                     Spacer(modifier = GlanceModifier.defaultWeight())
 
-                    Text(
-                        text = "Count: $counter",
-                        style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium
-                        )
+                    // Refresh Button
+                    Button(
+                        text = "🔄",
+                        onClick = actionRunCallback<RefreshScheduleAction>(),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = GlanceTheme.colors.secondaryContainer,
+                            contentColor = GlanceTheme.colors.onSecondaryContainer
+                        ),
+                        modifier = GlanceModifier.cornerRadius(12.dp)
                     )
                 }
 
-                Spacer(modifier = GlanceModifier.height(8.dp))
+                Spacer(modifier = GlanceModifier.height(6.dp))
 
-                // Title
+                // Title & Subtitle
                 Text(
-                    text = title,
+                    text = targetName,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurface,
-                        fontSize = 18.sp,
+                        fontSize = 16.sp,
                         fontWeight = FontWeight.Bold
                     ),
                     maxLines = 1
                 )
 
-                // Subtitle / Native info
                 Text(
                     text = subtitle,
                     style = TextStyle(
                         color = GlanceTheme.colors.onSurfaceVariant,
-                        fontSize = 12.sp
+                        fontSize = 11.sp
                     ),
-                    maxLines = 2
+                    maxLines = 1
                 )
 
-                Spacer(modifier = GlanceModifier.defaultWeight())
+                Spacer(modifier = GlanceModifier.height(8.dp))
 
-                // Interactive Action Buttons
-                Row(
-                    modifier = GlanceModifier.fillMaxWidth(),
-                    horizontalAlignment = Alignment.End,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
-                        text = "Reset",
-                        onClick = actionRunCallback<ResetCounterAction>(),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = GlanceTheme.colors.secondaryContainer,
-                            contentColor = GlanceTheme.colors.onSecondaryContainer
-                        ),
-                        modifier = GlanceModifier.cornerRadius(16.dp)
+                // Lesson List or Empty State
+                if (lessons.isEmpty()) {
+                    Box(
+                        modifier = GlanceModifier
+                            .fillMaxWidth()
+                            .defaultWeight()
+                            .background(GlanceTheme.colors.surfaceVariant)
+                            .cornerRadius(16.dp)
+                            .padding(12.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                text = "🎉 На сегодня пар нет!",
+                                style = TextStyle(
+                                    color = GlanceTheme.colors.onSurfaceVariant,
+                                    fontSize = 13.sp,
+                                    fontWeight = FontWeight.Medium
+                                )
+                            )
+                            Text(
+                                text = "Нажмите 🔄 для синхронизации",
+                                style = TextStyle(
+                                    color = GlanceTheme.colors.outline,
+                                    fontSize = 10.sp
+                                )
+                            )
+                        }
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = GlanceModifier.fillMaxWidth().defaultWeight()
+                    ) {
+                        items(lessons) { item ->
+                            LessonRow(item)
+                            Spacer(modifier = GlanceModifier.height(6.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
+    private fun LessonRow(item: WidgetLessonItem) {
+        Row(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(GlanceTheme.colors.surfaceVariant)
+                .cornerRadius(14.dp)
+                .padding(horizontal = 10.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            // Pair Number & Time
+            Column(
+                modifier = GlanceModifier.width(60.dp),
+                horizontalAlignment = Alignment.Start
+            ) {
+                Text(
+                    text = "${item.pairNumber ?: 1} пара",
+                    style = TextStyle(
+                        color = GlanceTheme.colors.primary,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold
                     )
+                )
+                Text(
+                    text = item.time,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurfaceVariant,
+                        fontSize = 9.sp
+                    )
+                )
+            }
 
-                    Spacer(modifier = GlanceModifier.width(8.dp))
+            Spacer(modifier = GlanceModifier.width(8.dp))
 
-                    Button(
-                        text = "+1 Tap",
-                        onClick = actionRunCallback<IncrementCounterAction>(),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = GlanceTheme.colors.primary,
-                            contentColor = GlanceTheme.colors.onPrimary
+            // Subject and meta
+            Column(modifier = GlanceModifier.defaultWeight()) {
+                Text(
+                    text = item.subject,
+                    style = TextStyle(
+                        color = GlanceTheme.colors.onSurface,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium
+                    ),
+                    maxLines = 1
+                )
+
+                val details = listOfNotNull(
+                    item.classType,
+                    item.location?.let { "📍 $it" }
+                ).joinToString(" | ")
+
+                if (details.isNotBlank()) {
+                    Text(
+                        text = details,
+                        style = TextStyle(
+                            color = GlanceTheme.colors.onSurfaceVariant,
+                            fontSize = 10.sp
                         ),
-                        modifier = GlanceModifier.cornerRadius(16.dp)
+                        maxLines = 1
                     )
                 }
             }
@@ -230,44 +395,28 @@ class M3GlanceWidget : GlanceAppWidget() {
 }
 
 /**
- * Action Callback for in-widget increment without waking the main Activity.
+ * Action Callback when the user taps 🔄 Refresh inside the widget.
  */
-class IncrementCounterAction : ActionCallback {
+class RefreshScheduleAction : ActionCallback {
     override suspend fun onAction(
         context: Context,
         glanceId: GlanceId,
         parameters: ActionParameters
     ) {
-        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-            prefs.toMutablePreferences().apply {
-                val current = this[M3GlanceWidget.KEY_COUNTER] ?: 0
-                this[M3GlanceWidget.KEY_COUNTER] = current + 1
-            }
-        }
-        M3GlanceWidget().update(context, glanceId)
+        val prefs = androidx.glance.appwidget.state.getAppWidgetState(
+            context,
+            PreferencesGlanceStateDefinition,
+            glanceId
+        )
+        val targetName = prefs[M3GlanceWidget.KEY_TARGET_NAME] ?: "Долженкова М.Л."
+        val isTeacher = (prefs[M3GlanceWidget.KEY_TARGET_TYPE] ?: "TEACHER") == "TEACHER"
+
+        M3GlanceWidget.syncWidgetData(context, targetName, isTeacher)
     }
 }
 
 /**
- * Action Callback for resetting counter.
- */
-class ResetCounterAction : ActionCallback {
-    override suspend fun onAction(
-        context: Context,
-        glanceId: GlanceId,
-        parameters: ActionParameters
-    ) {
-        updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { prefs ->
-            prefs.toMutablePreferences().apply {
-                this[M3GlanceWidget.KEY_COUNTER] = 0
-            }
-        }
-        M3GlanceWidget().update(context, glanceId)
-    }
-}
-
-/**
- * Standard Glance AppWidgetReceiver registered in AndroidManifest.xml
+ * Standard Glance Receiver registered in AndroidManifest.xml
  */
 class M3GlanceWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = M3GlanceWidget()
