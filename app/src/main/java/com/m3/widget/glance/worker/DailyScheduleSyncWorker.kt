@@ -1,0 +1,97 @@
+package com.m3.widget.glance.worker
+
+import android.content.Context
+import androidx.glance.appwidget.GlanceAppWidgetManager
+import androidx.glance.appwidget.state.getAppWidgetState
+import androidx.glance.appwidget.state.updateAppWidgetState
+import androidx.glance.state.PreferencesGlanceStateDefinition
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.m3.widget.glance.data.ScheduleRepository
+import com.m3.widget.glance.widget.M3GlanceWidget
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import java.time.LocalDate
+import java.time.format.DateTimeFormatter
+
+/**
+ * AndroidX WorkManager Worker that executes daily background synchronization of the 3-day schedule
+ * into local SQLite and updates all active Material 3 Glance widgets.
+ */
+class DailyScheduleSyncWorker(
+    private val appContext: Context,
+    workerParams: WorkerParameters
+) : CoroutineWorker(appContext, workerParams) {
+
+    companion object {
+        const val PERIODIC_WORK_NAME = "timesyncbot_daily_schedule_sync"
+        const val ONE_TIME_WORK_NAME = "timesyncbot_immediate_schedule_sync"
+    }
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        try {
+            val repository = ScheduleRepository(appContext)
+            val manager = GlanceAppWidgetManager(appContext)
+            val glanceIds = manager.getGlanceIds(M3GlanceWidget::class.java)
+            val today = LocalDate.now()
+
+            val groupsToSync = mutableSetOf<String>()
+            val teachersToSync = mutableSetOf<String>()
+
+            // Always ensure default targets are tracked
+            groupsToSync.add("ИВТб-1301-06-00")
+            teachersToSync.add("Долженкова М.Л.")
+
+            // Inspect all placed widgets to fetch what the user actually has configured
+            for (glanceId in glanceIds) {
+                val prefs = getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)
+                prefs[M3GlanceWidget.KEY_GROUP_NAME]?.let { groupsToSync.add(it) }
+                prefs[M3GlanceWidget.KEY_TEACHER_NAME]?.let { teachersToSync.add(it) }
+            }
+
+            // Sync 3 days for all active groups
+            for (group in groupsToSync) {
+                repository.fetchAndStoreScheduleFor3Days("STUDENT", group, today)
+            }
+
+            // Sync 3 days for all active teachers
+            for (teacher in teachersToSync) {
+                repository.fetchAndStoreScheduleFor3Days("TEACHER", teacher, today)
+            }
+
+            // Update all active widget views directly from SQLite
+            for (glanceId in glanceIds) {
+                val prefs = getAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId)
+                val screen = prefs[M3GlanceWidget.KEY_SCREEN] ?: "STUDENT"
+                val dayOffset = (prefs[M3GlanceWidget.KEY_DAY_OFFSET] ?: 0).coerceIn(0, 2)
+                val targetName = if (screen == "TEACHER") {
+                    prefs[M3GlanceWidget.KEY_TEACHER_NAME] ?: "Долженкова М.Л."
+                } else {
+                    prefs[M3GlanceWidget.KEY_GROUP_NAME] ?: "ИВТб-1301-06-00"
+                }
+
+                val targetDate = today.plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
+                val lessons = repository.getGroupedLessons(screen, targetName, targetDate) ?: emptyList()
+                val jsonStr = Json.encodeToString(lessons)
+
+                updateAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId) { p ->
+                    p.toMutablePreferences().apply {
+                        this[M3GlanceWidget.KEY_LESSONS_CACHE] = jsonStr
+                    }
+                }
+                M3GlanceWidget().update(appContext, glanceId)
+            }
+
+            Result.success()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            if (runAttemptCount < 3) {
+                Result.retry()
+            } else {
+                Result.failure()
+            }
+        }
+    }
+}

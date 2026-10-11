@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="utf-8"?>
-<resources>
-    <string name="app_name">M3 Glance Widget</string>
-    <string name="widget_description">Interactive Material 3 home screen widget with Jetpack Glance</string>
-    <string name="widget_name">Material 3 Glance Widget</string>
-    <style name="Theme.M3WidgetGlance" parent="android:Theme.Material.Light.NoActionBar"/>
-</resources>

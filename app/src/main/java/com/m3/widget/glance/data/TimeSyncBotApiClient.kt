@@ -41,6 +41,17 @@ object TimeSyncBotApiClient {
     }
 
     /**
+     * Search student groups by substring.
+     */
+    suspend fun searchGroups(query: String, baseUrl: String = DEFAULT_BASE_URL): List<String> {
+        val url = "$baseUrl/groups/search"
+        val response = httpClient.get(url) {
+            parameter("q", query)
+        }.body<GroupSearchResponse>()
+        return response.results
+    }
+
+    /**
      * Get official curriculum/study plan records for a teacher.
      */
     suspend fun getTeacherCurriculum(
