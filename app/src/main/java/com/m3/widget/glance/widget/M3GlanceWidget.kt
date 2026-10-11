@@ -57,18 +57,26 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
 
+enum class LessonLiveState {
+    CURRENT,   // Pair is active right now
+    UPCOMING,  // Pair starts soon (within 30 mins)
+    FINISHED,  // Pair has ended
+    NORMAL     // Future pair
+}
+
 /**
- * Material 3 Jetpack Glance Widget — Dedicated for FAST LOOKUP on Android Home Screen.
+ * Material 3 Jetpack Glance Widget — Smooth, glanceable Fast Lookup with Material You dynamic theme.
  *
- * Characteristics:
- * - Minimal, glanceable layout: no heavy sidebars, no multi-level accordions.
- * - Shows current group/teacher, quick day switcher [ Сегодня | Завтра | Послезавтра ].
- * - Clear, readable lesson items (Pair, Time, Subject, Room, Teacher).
- * - Instant 0ms switching from local SQLite cache.
- * - Single-tap anywhere opens TimeSync Companion app for deep features (Week view, Occupancy, Meetings).
+ * Visual Highlights:
+ * - Segmented capsule tab bar with active indicator dot (●) and weekday labels.
+ * - Dynamic lesson highlighting: identifies currently ongoing pair (● Сейчас) and upcoming pair.
+ * - Instantaneous 0ms switching from local SQLite cache.
+ * - One-tap anywhere launches TimeSync Companion for week views, room search, and meetings.
  */
 class M3GlanceWidget : GlanceAppWidget() {
 
@@ -93,9 +101,6 @@ class M3GlanceWidget : GlanceAppWidget() {
 
         private val json = Json { ignoreUnknownKeys = true }
 
-        /**
-         * Load schedule from local SQLite database first (0ms latency, works offline).
-         */
         suspend fun loadSchedule(
             context: Context,
             screen: String,
@@ -117,9 +122,6 @@ class M3GlanceWidget : GlanceAppWidget() {
             return repository.filterLessonsBySubgroup(fresh, repository.getActiveSubgroup())
         }
 
-        /**
-         * Refresh widget schedule from SQLite and optionally fetch fresh data from API.
-         */
         suspend fun refreshCurrentWidget(
             context: Context,
             glanceId: GlanceId,
@@ -154,9 +156,6 @@ class M3GlanceWidget : GlanceAppWidget() {
             M3GlanceWidget().update(context, glanceId)
         }
 
-        /**
-         * Synchronize placed widgets to group/teacher target.
-         */
         suspend fun syncWidgetData(
             context: Context,
             targetName: String,
@@ -204,7 +203,6 @@ class M3GlanceWidget : GlanceAppWidget() {
         val lastSyncDate = prefs[KEY_LAST_SYNC_DATE]
         val todayStr = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
 
-        // Auto-refresh when day rolls over
         if (rawJson.isNullOrBlank() || lastSyncDate != todayStr) {
             val screen = prefs[KEY_SCREEN] ?: "STUDENT"
             val dayOffset = (prefs[KEY_DAY_OFFSET] ?: 0).coerceIn(0, 2)
@@ -276,7 +274,9 @@ class M3GlanceWidget : GlanceAppWidget() {
     ) {
         val isTeacherScreen = screen == "TEACHER"
         val displayName = if (isTeacherScreen) teacherName else groupName
-        val subtitle = if (isTeacherScreen) (teacherDept.ifBlank { "Преподаватель" }) else "Вятский Государственный Университет"
+        val today = LocalDate.now()
+        val targetDate = today.plusDays(dayOffset.toLong())
+        val dateSubStr = formatHeaderDate(targetDate)
 
         Column(
             modifier = GlanceModifier
@@ -305,10 +305,11 @@ class M3GlanceWidget : GlanceAppWidget() {
                         maxLines = 1
                     )
                     Text(
-                        text = subtitle,
+                        text = dateSubStr,
                         style = TextStyle(
-                            color = GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 9.sp
+                            color = GlanceTheme.colors.primary,
+                            fontSize = 9.sp,
+                            fontWeight = FontWeight.Medium
                         ),
                         maxLines = 1
                     )
@@ -335,7 +336,10 @@ class M3GlanceWidget : GlanceAppWidget() {
             Spacer(modifier = GlanceModifier.height(6.dp))
 
             // TOP DAY PILLS [ Сегодня | Завтра | Послезавтра ]
-            TopDayTabsBar(dayOffset = dayOffset)
+            TopDayTabsBar(
+                dayOffset = dayOffset,
+                today = today
+            )
 
             Spacer(modifier = GlanceModifier.height(6.dp))
 
@@ -353,7 +357,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "Занятий нет",
+                            text = "🎉 Занятий нет",
                             style = TextStyle(
                                 color = GlanceTheme.colors.onSurface,
                                 fontSize = 12.sp,
@@ -374,7 +378,8 @@ class M3GlanceWidget : GlanceAppWidget() {
                     modifier = GlanceModifier.fillMaxWidth().defaultWeight()
                 ) {
                     items(lessons) { item ->
-                        LessonRow(item = item)
+                        val liveState = if (dayOffset == 0) computeLiveLessonState(item.time) else LessonLiveState.NORMAL
+                        LessonRow(item = item, liveState = liveState)
                         Spacer(modifier = GlanceModifier.height(3.dp))
                     }
                 }
@@ -383,39 +388,46 @@ class M3GlanceWidget : GlanceAppWidget() {
     }
 
     /**
-     * Horizontal Top Segmented Pills for Day Switching [ Сегодня | Завтра | Послезавтра ].
+     * Segmented capsule tab bar with smooth active pill indicator dot (●) and weekday info.
      */
     @Composable
-    private fun TopDayTabsBar(dayOffset: Int) {
-        val days = listOf("Сегодня", "Завтра", "Послезавтра")
+    private fun TopDayTabsBar(dayOffset: Int, today: LocalDate) {
+        val tabConfigs = listOf(
+            0 to ("Сегодня" to getShortWeekday(today)),
+            1 to ("Завтра" to getShortWeekday(today.plusDays(1))),
+            2 to ("Послезавтра" to getShortWeekday(today.plusDays(2)))
+        )
 
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
                 .background(GlanceTheme.colors.surfaceVariant)
-                .cornerRadius(12.dp)
+                .cornerRadius(14.dp)
                 .padding(2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            days.forEachIndexed { index, label ->
+            tabConfigs.forEach { (index, pair) ->
+                val (title, weekday) = pair
                 val isSelected = (dayOffset == index)
+
                 Box(
                     modifier = GlanceModifier
                         .defaultWeight()
-                        .height(24.dp)
+                        .height(26.dp)
                         .background(
                             if (isSelected) GlanceTheme.colors.primary
                             else GlanceTheme.colors.surfaceVariant
                         )
-                        .cornerRadius(10.dp)
+                        .cornerRadius(12.dp)
                         .clickable(actionRunCallback<SelectDayAction>(actionParametersOf(SelectDayAction.PARAM_DAY to index))),
                     contentAlignment = Alignment.Center
                 ) {
+                    val labelText = if (isSelected) "● $title" else "$title • $weekday"
                     Text(
-                        text = label,
+                        text = labelText,
                         style = TextStyle(
                             color = if (isSelected) GlanceTheme.colors.onPrimary else GlanceTheme.colors.onSurfaceVariant,
-                            fontSize = 10.sp,
+                            fontSize = 9.sp,
                             fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
                         ),
                         maxLines = 1
@@ -426,14 +438,20 @@ class M3GlanceWidget : GlanceAppWidget() {
     }
 
     /**
-     * Clean, glanceable Lesson Row designed for fast home screen lookup.
+     * Clean, glanceable Lesson Row with live state highlighting (● Сейчас / ⏰ Скоро).
      */
     @Composable
-    private fun LessonRow(item: GroupedLessonItem) {
+    private fun LessonRow(item: GroupedLessonItem, liveState: LessonLiveState) {
+        val rowBackground = when (liveState) {
+            LessonLiveState.CURRENT -> GlanceTheme.colors.primaryContainer
+            LessonLiveState.UPCOMING -> GlanceTheme.colors.secondaryContainer
+            else -> GlanceTheme.colors.surfaceVariant
+        }
+
         Row(
             modifier = GlanceModifier
                 .fillMaxWidth()
-                .background(GlanceTheme.colors.surfaceVariant)
+                .background(rowBackground)
                 .cornerRadius(10.dp)
                 .padding(horizontal = 7.dp, vertical = 5.dp)
                 .clickable(actionStartActivity<MainActivity>()),
@@ -441,13 +459,13 @@ class M3GlanceWidget : GlanceAppWidget() {
         ) {
             // Pair Number & Time
             Column(
-                modifier = GlanceModifier.width(50.dp),
+                modifier = GlanceModifier.width(52.dp),
                 horizontalAlignment = Alignment.Start
             ) {
                 Text(
                     text = "${item.pairNumber ?: 1} пара",
                     style = TextStyle(
-                        color = GlanceTheme.colors.primary,
+                        color = if (liveState == LessonLiveState.CURRENT) GlanceTheme.colors.primary else GlanceTheme.colors.primary,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -477,21 +495,60 @@ class M3GlanceWidget : GlanceAppWidget() {
                         modifier = GlanceModifier.defaultWeight()
                     )
 
-                    if (item.count > 1) {
-                        Box(
-                            modifier = GlanceModifier
-                                .background(GlanceTheme.colors.primaryContainer)
-                                .cornerRadius(5.dp)
-                                .padding(horizontal = 3.dp, vertical = 1.dp)
-                        ) {
-                            Text(
-                                text = "x${item.count}",
-                                style = TextStyle(
-                                    color = GlanceTheme.colors.onPrimaryContainer,
-                                    fontSize = 8.sp,
-                                    fontWeight = FontWeight.Bold
+                    // Live pulse badge (Currently active or soon)
+                    when (liveState) {
+                        LessonLiveState.CURRENT -> {
+                            Box(
+                                modifier = GlanceModifier
+                                    .background(GlanceTheme.colors.primary)
+                                    .cornerRadius(4.dp)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "● Сейчас",
+                                    style = TextStyle(
+                                        color = GlanceTheme.colors.onPrimary,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 )
-                            )
+                            }
+                        }
+                        LessonLiveState.UPCOMING -> {
+                            Box(
+                                modifier = GlanceModifier
+                                    .background(GlanceTheme.colors.secondary)
+                                    .cornerRadius(4.dp)
+                                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    text = "⏰ Скоро",
+                                    style = TextStyle(
+                                        color = GlanceTheme.colors.onSecondary,
+                                        fontSize = 8.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                )
+                            }
+                        }
+                        else -> {
+                            if (item.count > 1) {
+                                Box(
+                                    modifier = GlanceModifier
+                                        .background(GlanceTheme.colors.primaryContainer)
+                                        .cornerRadius(4.dp)
+                                        .padding(horizontal = 3.dp, vertical = 1.dp)
+                                ) {
+                                    Text(
+                                        text = "x${item.count}",
+                                        style = TextStyle(
+                                            color = GlanceTheme.colors.onPrimaryContainer,
+                                            fontSize = 8.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -514,6 +571,58 @@ class M3GlanceWidget : GlanceAppWidget() {
             }
         }
     }
+}
+
+/**
+ * Calculates whether this lesson is running right now or starts soon.
+ */
+private fun computeLiveLessonState(timeStr: String): LessonLiveState {
+    return try {
+        val now = LocalTime.now()
+        val parts = timeStr.split("-")
+        if (parts.size == 2) {
+            val start = LocalTime.parse(parts[0].trim(), DateTimeFormatter.ofPattern("HH:mm"))
+            val end = LocalTime.parse(parts[1].trim(), DateTimeFormatter.ofPattern("HH:mm"))
+            when {
+                !now.isBefore(start) && !now.isAfter(end) -> LessonLiveState.CURRENT
+                now.isBefore(start) && now.isAfter(start.minusMinutes(30)) -> LessonLiveState.UPCOMING
+                now.isAfter(end) -> LessonLiveState.FINISHED
+                else -> LessonLiveState.NORMAL
+            }
+        } else {
+            LessonLiveState.NORMAL
+        }
+    } catch (e: Exception) {
+        LessonLiveState.NORMAL
+    }
+}
+
+private fun getShortWeekday(date: LocalDate): String {
+    return when (date.dayOfWeek) {
+        DayOfWeek.MONDAY -> "Пн"
+        DayOfWeek.TUESDAY -> "Вт"
+        DayOfWeek.WEDNESDAY -> "Ср"
+        DayOfWeek.THURSDAY -> "Чт"
+        DayOfWeek.FRIDAY -> "Пт"
+        DayOfWeek.SATURDAY -> "Сб"
+        DayOfWeek.SUNDAY -> "Вс"
+        null -> ""
+    }
+}
+
+private fun formatHeaderDate(date: LocalDate): String {
+    val formatter = DateTimeFormatter.ofPattern("dd MMMM")
+    val weekday = when (date.dayOfWeek) {
+        DayOfWeek.MONDAY -> "Понедельник"
+        DayOfWeek.TUESDAY -> "Вторник"
+        DayOfWeek.WEDNESDAY -> "Среда"
+        DayOfWeek.THURSDAY -> "Четверг"
+        DayOfWeek.FRIDAY -> "Пятница"
+        DayOfWeek.SATURDAY -> "Суббота"
+        DayOfWeek.SUNDAY -> "Воскресенье"
+        null -> ""
+    }
+    return "$weekday • ${date.format(formatter)}"
 }
 
 /**
