@@ -183,7 +183,7 @@ fun TimeSyncCompanionApp() {
                         }
                     )
                     NavigationScreen.OCCUPANCY -> OccupancyScreen()
-                    NavigationScreen.MEETINGS -> MeetingsScreen()
+                    NavigationScreen.MEETINGS -> MeetingsScreen(repository = repository)
                     NavigationScreen.SETTINGS -> SettingsScreen(
                         repository = repository,
                         themeMode = themeMode,
@@ -195,6 +195,11 @@ fun TimeSyncCompanionApp() {
                         onDynamicColorChange = { newDynamic ->
                             dynamicColor = newDynamic
                             repository.setDynamicColor(newDynamic)
+                        },
+                        onDefaultGroupChange = { newGroup ->
+                            if (!isTeacher) {
+                                targetQuery = newGroup
+                            }
                         }
                     )
                 }
@@ -217,7 +222,7 @@ fun ScheduleScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var lastStudentGroup by remember { mutableStateOf(if (!isTeacher) targetQuery else "ИВТб-1301-06-00") }
+    var lastStudentGroup by remember { mutableStateOf(if (!isTeacher) targetQuery else repository.getDefaultGroup()) }
     var lastTeacherName by remember { mutableStateOf(if (isTeacher) targetQuery else "Долженкова М.Л.") }
 
     var selectedPeriodMode by remember { mutableIntStateOf(repository.getDefaultPeriodMode()) }
@@ -287,6 +292,11 @@ fun ScheduleScreen(
     }
 
     LaunchedEffect(isTeacher, targetQuery, selectedPeriodMode) {
+        if (!isTeacher) {
+            lastStudentGroup = targetQuery
+        } else {
+            lastTeacherName = targetQuery
+        }
         refreshFavorites()
         loadScheduleFromLocalOrApi(forceFetch = false)
 
@@ -1039,10 +1049,11 @@ fun OccupancyScreen() {
  * Screen 3: Meetings & Common Free Windows Finder
  */
 @Composable
-fun MeetingsScreen() {
+fun MeetingsScreen(repository: ScheduleRepository? = null) {
     val scope = rememberCoroutineScope()
-    var group1 by remember { mutableStateOf("ИВТб-1301-06-00") }
-    var group2 by remember { mutableStateOf("ИВТб-1302-06-00") }
+    val initialGroup1 = repository?.getDefaultGroup() ?: "ИВТб-3301-05-00"
+    var group1 by remember { mutableStateOf(initialGroup1) }
+    var group2 by remember { mutableStateOf("ИВТб-3302-05-00") }
     var isLoading by remember { mutableStateOf(false) }
     var freeSlots by remember { mutableStateOf<List<com.m3.widget.glance.data.FreeSlotDTO>>(emptyList()) }
     var statusText by remember { mutableStateOf("Введите две группы для сравнения расписания") }
@@ -1181,13 +1192,15 @@ fun MeetingsScreen() {
 /**
  * Screen 4: Expanded Settings & Themes Screen (Dynamic Color, Light/Dark, Display Toggles, Cache & API)
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     repository: ScheduleRepository,
     themeMode: String,
     onThemeModeChange: (String) -> Unit,
     dynamicColor: Boolean,
-    onDynamicColorChange: (Boolean) -> Unit
+    onDynamicColorChange: (Boolean) -> Unit,
+    onDefaultGroupChange: (String) -> Unit
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1250,6 +1263,164 @@ fun SettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+
+        // Section 0: Primary Student Group & Profile
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.School,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Основная учебная группа",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Используется по умолчанию для расписания, виджета на рабочем столе и утренних уведомлений.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    var groupInput by remember { mutableStateOf(repository.getDefaultGroup()) }
+                    var isSavingGroup by remember { mutableStateOf(false) }
+
+                    OutlinedTextField(
+                        value = groupInput,
+                        onValueChange = { groupInput = it },
+                        label = { Text("Номер группы") },
+                        placeholder = { Text("например: ИВТб-3301-05-00") },
+                        leadingIcon = {
+                            Icon(Icons.Default.School, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            if (groupInput.isNotBlank()) {
+                                IconButton(onClick = {
+                                    val clean = groupInput.trim()
+                                    if (clean.isNotBlank()) {
+                                        scope.launch {
+                                            isSavingGroup = true
+                                            repository.setDefaultGroup(clean)
+                                            onDefaultGroupChange(clean)
+                                            repository.fetchAndStoreScheduleFor3Days("STUDENT", clean)
+                                            M3GlanceWidget.syncWidgetData(context, clean, false)
+                                            cacheInfo = repository.getCacheStatusSummary("STUDENT", clean)
+                                            actionMessage = "Основная группа сохранена: $clean"
+                                            isSavingGroup = false
+                                        }
+                                    }
+                                }) {
+                                    if (isSavingGroup) {
+                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                    } else {
+                                        Icon(Icons.Default.Check, contentDescription = "Сохранить")
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Text(text = "Быстрый выбор:", style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    val quickGroups = listOf("ИВТб-3301-05-00", "ИВТб-3302-05-00", "ИВТб-2301-05-00", "ПИб-3301-05-00")
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        quickGroups.forEach { grp ->
+                            FilterChip(
+                                selected = groupInput.trim() == grp,
+                                onClick = {
+                                    groupInput = grp
+                                    scope.launch {
+                                        isSavingGroup = true
+                                        repository.setDefaultGroup(grp)
+                                        onDefaultGroupChange(grp)
+                                        repository.fetchAndStoreScheduleFor3Days("STUDENT", grp)
+                                        M3GlanceWidget.syncWidgetData(context, grp, false)
+                                        cacheInfo = repository.getCacheStatusSummary("STUDENT", grp)
+                                        actionMessage = "Группа установлена: $grp"
+                                        isSavingGroup = false
+                                    }
+                                },
+                                label = { Text(grp) }
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(text = "Подгруппа:", style = MaterialTheme.typography.labelSmall)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(0 to "Вся группа", 1 to "1-я подгруппа", 2 to "2-я подгруппа").forEach { (sub, label) ->
+                            FilterChip(
+                                selected = activeSubgroup == sub,
+                                onClick = {
+                                    activeSubgroup = sub
+                                    repository.setActiveSubgroup(sub)
+                                    scope.launch {
+                                        val curGroup = repository.getDefaultGroup()
+                                        M3GlanceWidget.syncWidgetData(context, curGroup, false)
+                                    }
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    if (groupInput.trim() != repository.getDefaultGroup()) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                val clean = groupInput.trim()
+                                if (clean.isNotBlank()) {
+                                    scope.launch {
+                                        isSavingGroup = true
+                                        repository.setDefaultGroup(clean)
+                                        onDefaultGroupChange(clean)
+                                        repository.fetchAndStoreScheduleFor3Days("STUDENT", clean)
+                                        M3GlanceWidget.syncWidgetData(context, clean, false)
+                                        cacheInfo = repository.getCacheStatusSummary("STUDENT", clean)
+                                        actionMessage = "Основная группа сохранена: $clean"
+                                        isSavingGroup = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isSavingGroup) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("Сохранить и применить к виджету")
+                        }
+                    }
+                }
+            }
         }
 
         // Section 1: Themes & Wallpaper Colors

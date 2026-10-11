@@ -41,7 +41,7 @@ class DailyScheduleSyncWorker(
             val teachersToSync = mutableSetOf<String>()
 
             // Always ensure default targets are tracked
-            groupsToSync.add("ИВТб-1301-06-00")
+            groupsToSync.add(repository.getDefaultGroup())
             teachersToSync.add("Долженкова М.Л.")
 
             // Inspect all placed widgets to fetch what the user actually has configured
@@ -69,7 +69,7 @@ class DailyScheduleSyncWorker(
                 val targetName = if (screen == "TEACHER") {
                     prefs[M3GlanceWidget.KEY_TEACHER_NAME] ?: "Долженкова М.Л."
                 } else {
-                    prefs[M3GlanceWidget.KEY_GROUP_NAME] ?: "ИВТб-1301-06-00"
+                    prefs[M3GlanceWidget.KEY_GROUP_NAME] ?: repository.getDefaultGroup()
                 }
 
                 val targetDate = today.plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
@@ -86,7 +86,7 @@ class DailyScheduleSyncWorker(
 
             // Post morning schedule notification if enabled
             if (repository.getNotifyDaily()) {
-                val primaryGroup = groupsToSync.firstOrNull() ?: "ИВТб-1301-06-00"
+                val primaryGroup = groupsToSync.firstOrNull() ?: repository.getDefaultGroup()
                 val todayStr = today.format(DateTimeFormatter.ISO_DATE)
                 val todayLessons = repository.getGroupedLessons("STUDENT", primaryGroup, todayStr) ?: emptyList()
                 com.m3.widget.glance.notification.ScheduleNotificationManager.showDailyDigestNotification(

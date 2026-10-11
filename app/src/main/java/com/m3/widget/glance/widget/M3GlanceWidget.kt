@@ -134,7 +134,7 @@ class M3GlanceWidget : GlanceAppWidget() {
             val targetName = if (screen == "TEACHER") {
                 prefs[KEY_TEACHER_NAME] ?: "Долженкова М.Л."
             } else {
-                prefs[KEY_GROUP_NAME] ?: "ИВТб-1301-06-00"
+                prefs[KEY_GROUP_NAME] ?: repository.getDefaultGroup()
             }
 
             val today = LocalDate.now()
@@ -206,12 +206,12 @@ class M3GlanceWidget : GlanceAppWidget() {
         if (rawJson.isNullOrBlank() || lastSyncDate != todayStr) {
             val screen = prefs[KEY_SCREEN] ?: "STUDENT"
             val dayOffset = (prefs[KEY_DAY_OFFSET] ?: 0).coerceIn(0, 2)
+            val repository = ScheduleRepository(context)
             val targetName = if (screen == "TEACHER") {
                 prefs[KEY_TEACHER_NAME] ?: "Долженкова М.Л."
             } else {
-                prefs[KEY_GROUP_NAME] ?: "ИВТб-1301-06-00"
+                prefs[KEY_GROUP_NAME] ?: repository.getDefaultGroup()
             }
-            val repository = ScheduleRepository(context)
             val targetDate = LocalDate.now().plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val cached = repository.getGroupedLessons(screen, targetName, targetDate)
 
@@ -236,7 +236,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                 val currentPrefs = currentState<Preferences>()
                 val screen = currentPrefs[KEY_SCREEN] ?: "STUDENT"
                 val dayOffset = (currentPrefs[KEY_DAY_OFFSET] ?: 0).coerceIn(0, 2)
-                val groupName = currentPrefs[KEY_GROUP_NAME] ?: "ИВТб-1301-06-00"
+                val groupName = currentPrefs[KEY_GROUP_NAME] ?: "ИВТб-3301-05-00"
                 val teacherName = currentPrefs[KEY_TEACHER_NAME] ?: "Долженкова М.Л."
                 val teacherDept = currentPrefs[KEY_TEACHER_DEPT] ?: "ВятГУ"
                 val currentRawJson = currentPrefs[KEY_LESSONS_CACHE]
@@ -647,7 +647,7 @@ class SelectDayAction : ActionCallback {
         val targetName = if (screen == "TEACHER") {
             prefs[M3GlanceWidget.KEY_TEACHER_NAME] ?: "Долженкова М.Л."
         } else {
-            prefs[M3GlanceWidget.KEY_GROUP_NAME] ?: "ИВТб-1301-06-00"
+            prefs[M3GlanceWidget.KEY_GROUP_NAME] ?: repository.getDefaultGroup()
         }
 
         val targetDate = LocalDate.now().plusDays(day.toLong()).format(DateTimeFormatter.ISO_DATE)

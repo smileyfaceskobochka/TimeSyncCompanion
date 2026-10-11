@@ -434,10 +434,34 @@ class ScheduleRepository(private val context: Context) {
         dbHelper.setSetting("notify_daily_time", time)
     }
 
+    // ================= Profile & Group Settings =================
+
+    fun getDefaultGroup(): String {
+        val saved = dbHelper.getSetting("default_group", "")
+        if (saved.isNotBlank() && saved != "ИВТб-1301-06-00") {
+            return saved
+        }
+        return "ИВТб-3301-05-00"
+    }
+
+    fun setDefaultGroup(group: String) {
+        val clean = group.trim()
+        if (clean.isNotBlank()) {
+            dbHelper.setSetting("default_group", clean)
+            if (!getIsTeacherMode()) {
+                setSelectedQuery(clean)
+            }
+        }
+    }
+
     // ================= Persistence for Selection =================
 
     fun getSelectedQuery(): String {
-        return dbHelper.getSetting("selected_query", "ИВТб-1301-06-00")
+        val saved = dbHelper.getSetting("selected_query", "")
+        if (saved.isBlank() || saved == "ИВТб-1301-06-00") {
+            return getDefaultGroup()
+        }
+        return saved
     }
 
     fun setSelectedQuery(query: String) {
