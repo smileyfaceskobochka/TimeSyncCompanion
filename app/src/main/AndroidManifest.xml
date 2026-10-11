@@ -22,10 +22,6 @@
             </intent-filter>
         </activity>
 
-        <activity
-            android:name=".widget.TeacherSearchActivity"
-            android:exported="true"
-            android:theme="@style/Theme.M3WidgetGlance" />
 
         <!-- Glance AppWidget Receiver -->
         <receiver
