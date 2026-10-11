@@ -436,7 +436,7 @@ fun HeroStatusCard(status: CurrentLessonStatus) {
 /**
  * Main Schedule Screen with 3-Day, Week, and Next-Week navigation, Favorites, Subgroups, and Collapsible Cards.
  */
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun ScheduleScreen(
     repository: ScheduleRepository,
@@ -477,7 +477,12 @@ fun ScheduleScreen(
         scope.launch {
             isLoading = true
             val screen = if (isTeacher) "TEACHER" else "STUDENT"
-            val target = targetQuery.trim()
+            val cleanTarget = targetQuery.trim()
+            val target = repository.resolveCanonicalTarget(screen, cleanTarget)
+            if (target != cleanTarget && target.equals(cleanTarget, ignoreCase = true)) {
+                onTargetQueryChange(target)
+                if (isTeacher) lastTeacherName = target else lastStudentGroup = target
+            }
 
             try {
                 if (selectedPeriodMode == 0) {
@@ -534,13 +539,18 @@ fun ScheduleScreen(
         }
         refreshFavorites()
         loadScheduleFromLocalOrApi(forceFetch = false)
+    }
 
-        if (targetQuery.trim().length >= 2) {
+    // Dynamic autocomplete suggestions with debounce
+    LaunchedEffect(isTeacher, targetQuery) {
+        val q = targetQuery.trim()
+        if (q.length >= 2) {
+            delay(120) // debounce keystrokes
             try {
                 searchSuggestions = if (isTeacher) {
-                    TimeSyncBotApiClient.searchTeachers(targetQuery.trim()).take(4)
+                    TimeSyncBotApiClient.searchTeachers(q).take(6)
                 } else {
-                    TimeSyncBotApiClient.searchGroups(targetQuery.trim()).take(4)
+                    TimeSyncBotApiClient.searchGroups(q).take(6)
                 }
             } catch (e: Exception) {
                 searchSuggestions = emptyList()
@@ -676,7 +686,7 @@ fun ScheduleScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 items(favorites) { fav ->
-                    val isCurrent = (fav.name == targetQuery.trim())
+                    val isCurrent = fav.name.equals(targetQuery.trim(), ignoreCase = true)
                     FilterChip(
                         selected = isCurrent,
                         onClick = {
@@ -718,34 +728,32 @@ fun ScheduleScreen(
             singleLine = true
         )
 
-        if (searchSuggestions.isNotEmpty() && searchSuggestions.firstOrNull() != targetQuery) {
-            Spacer(modifier = Modifier.height(4.dp))
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Autocomplete suggestions (подсказки) with case-insensitive matching
+        if (searchSuggestions.isNotEmpty() && (searchSuggestions.size > 1 || !searchSuggestions.first().equals(targetQuery.trim(), ignoreCase = true))) {
+            Spacer(modifier = Modifier.height(6.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
                 searchSuggestions.forEach { suggestion ->
-                    Card(
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-                        modifier = Modifier.clickable {
+                    val isExact = suggestion.equals(targetQuery.trim(), ignoreCase = true)
+                    FilterChip(
+                        selected = isExact,
+                        onClick = {
                             onTargetQueryChange(suggestion)
                             if (isTeacher) lastTeacherName = suggestion else lastStudentGroup = suggestion
                             searchSuggestions = emptyList()
-                        }
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        ) {
+                        },
+                        leadingIcon = {
                             Icon(
-                                imageVector = Icons.Default.Search,
+                                imageVector = if (isTeacher) Icons.Default.Person else Icons.Default.School,
                                 contentDescription = null,
-                                modifier = Modifier.size(12.dp).padding(end = 4.dp),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                modifier = Modifier.size(14.dp)
                             )
-                            Text(
-                                text = suggestion,
-                                style = MaterialTheme.typography.labelSmall
-                            )
-                        }
-                    }
+                        },
+                        label = { Text(suggestion, style = MaterialTheme.typography.labelSmall) }
+                    )
                 }
             }
         }
@@ -1382,15 +1390,56 @@ fun OccupancyScreen() {
 /**
  * Screen 3: Meetings & Common Free Windows Finder
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MeetingsScreen(repository: ScheduleRepository? = null) {
     val scope = rememberCoroutineScope()
     val initialGroup1 = repository?.getDefaultGroup() ?: "ИВТб-3301-05-00"
     var group1 by remember { mutableStateOf(initialGroup1) }
     var group2 by remember { mutableStateOf("ИВТб-3302-05-00") }
+    var group1Suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var group2Suggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+    var isSearching1 by remember { mutableStateOf(false) }
+    var isSearching2 by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
     var freeSlots by remember { mutableStateOf<List<com.m3.widget.glance.data.FreeSlotDTO>>(emptyList()) }
     var statusText by remember { mutableStateOf("Введите две группы для сравнения расписания") }
+
+    LaunchedEffect(group1) {
+        val q = group1.trim()
+        if (q.length >= 2) {
+            delay(120)
+            isSearching1 = true
+            try {
+                group1Suggestions = TimeSyncBotApiClient.searchGroups(q).take(5)
+            } catch (e: Exception) {
+                group1Suggestions = emptyList()
+            } finally {
+                isSearching1 = false
+            }
+        } else {
+            group1Suggestions = emptyList()
+            isSearching1 = false
+        }
+    }
+
+    LaunchedEffect(group2) {
+        val q = group2.trim()
+        if (q.length >= 2) {
+            delay(120)
+            isSearching2 = true
+            try {
+                group2Suggestions = TimeSyncBotApiClient.searchGroups(q).take(5)
+            } catch (e: Exception) {
+                group2Suggestions = emptyList()
+            } finally {
+                isSearching2 = false
+            }
+        } else {
+            group2Suggestions = emptyList()
+            isSearching2 = false
+        }
+    }
 
     Column(
         modifier = Modifier
@@ -1422,10 +1471,40 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
             value = group1,
             onValueChange = { group1 = it },
             leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
+            trailingIcon = {
+                if (isSearching1) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
+            },
             label = { Text("Первая группа") },
+            placeholder = { Text("например: ИВТб-3301-05-00") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
+
+        if (group1Suggestions.isNotEmpty() && (group1Suggestions.size > 1 || !group1Suggestions.first().equals(group1.trim(), ignoreCase = true))) {
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                group1Suggestions.forEach { suggestion ->
+                    val isExact = suggestion.equals(group1.trim(), ignoreCase = true)
+                    FilterChip(
+                        selected = isExact,
+                        onClick = {
+                            group1 = suggestion
+                            group1Suggestions = emptyList()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        label = { Text(suggestion, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(8.dp))
 
@@ -1433,10 +1512,40 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
             value = group2,
             onValueChange = { group2 = it },
             leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
+            trailingIcon = {
+                if (isSearching2) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                }
+            },
             label = { Text("Вторая группа") },
+            placeholder = { Text("например: ИВТб-3302-05-00") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
         )
+
+        if (group2Suggestions.isNotEmpty() && (group2Suggestions.size > 1 || !group2Suggestions.first().equals(group2.trim(), ignoreCase = true))) {
+            Spacer(modifier = Modifier.height(4.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                group2Suggestions.forEach { suggestion ->
+                    val isExact = suggestion.equals(group2.trim(), ignoreCase = true)
+                    FilterChip(
+                        selected = isExact,
+                        onClick = {
+                            group2 = suggestion
+                            group2Suggestions = emptyList()
+                        },
+                        leadingIcon = {
+                            Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(14.dp))
+                        },
+                        label = { Text(suggestion, style = MaterialTheme.typography.labelSmall) }
+                    )
+                }
+            }
+        }
 
         Spacer(modifier = Modifier.height(14.dp))
 
@@ -1446,9 +1555,13 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
                     isLoading = true
                     statusText = "Поиск взаимных свободных окон..."
                     try {
+                        val canonical1 = repository?.resolveCanonicalTarget("STUDENT", group1.trim()) ?: group1.trim()
+                        val canonical2 = repository?.resolveCanonicalTarget("STUDENT", group2.trim()) ?: group2.trim()
+                        group1 = canonical1
+                        group2 = canonical2
                         val todayStr = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
                         val resp = TimeSyncBotApiClient.getCommonFreeSlots(
-                            groups = listOf(group1.trim(), group2.trim()),
+                            groups = listOf(canonical1, canonical2),
                             date = todayStr
                         )
                         freeSlots = resp.freePairs
@@ -1685,12 +1798,15 @@ fun SettingsScreen(
                                     if (clean.isNotBlank()) {
                                         scope.launch {
                                             isSavingGroup = true
-                                            repository.setDefaultGroup(clean)
-                                            onDefaultGroupChange(clean)
-                                            repository.fetchAndStoreScheduleFor3Days("STUDENT", clean)
-                                            M3GlanceWidget.syncWidgetData(context, clean, false)
-                                            cacheInfo = repository.getCacheStatusSummary("STUDENT", clean)
-                                            actionMessage = "Основная группа сохранена: $clean"
+                                            val canonical = groupSuggestions.firstOrNull { it.equals(clean, ignoreCase = true) }
+                                                ?: repository.resolveCanonicalTarget("STUDENT", clean)
+                                            groupInput = canonical
+                                            repository.setDefaultGroup(canonical)
+                                            onDefaultGroupChange(canonical)
+                                            repository.fetchAndStoreScheduleFor3Days("STUDENT", canonical)
+                                            M3GlanceWidget.syncWidgetData(context, canonical, false)
+                                            cacheInfo = repository.getCacheStatusSummary("STUDENT", canonical)
+                                            actionMessage = "Основная группа сохранена: $canonical"
                                             groupSuggestions = emptyList()
                                             isSavingGroup = false
                                         }
@@ -1705,7 +1821,7 @@ fun SettingsScreen(
                     )
 
                     // Fast search results matching the query
-                    if (groupSuggestions.isNotEmpty() && (groupSuggestions.size > 1 || groupSuggestions.firstOrNull() != groupInput.trim())) {
+                    if (groupSuggestions.isNotEmpty() && (groupSuggestions.size > 1 || !groupSuggestions.first().equals(groupInput.trim(), ignoreCase = true))) {
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(text = "Найдено в базе ВятГУ:", style = MaterialTheme.typography.labelSmall)
                         Spacer(modifier = Modifier.height(4.dp))
@@ -1716,7 +1832,7 @@ fun SettingsScreen(
                         ) {
                             groupSuggestions.forEach { suggestion ->
                                 FilterChip(
-                                    selected = groupInput.trim() == suggestion,
+                                    selected = groupInput.trim().equals(suggestion, ignoreCase = true),
                                     onClick = {
                                         groupInput = suggestion
                                         groupSuggestions = emptyList()
@@ -1752,7 +1868,7 @@ fun SettingsScreen(
                             ) {
                                 favoriteGroups.forEach { fav ->
                                     FilterChip(
-                                        selected = groupInput.trim() == fav.name,
+                                        selected = groupInput.trim().equals(fav.name, ignoreCase = true),
                                         onClick = {
                                             groupInput = fav.name
                                             groupSuggestions = emptyList()
@@ -1802,7 +1918,7 @@ fun SettingsScreen(
                         }
                     }
 
-                    if (groupInput.trim() != repository.getDefaultGroup()) {
+                    if (!groupInput.trim().equals(repository.getDefaultGroup(), ignoreCase = true)) {
                         Spacer(modifier = Modifier.height(10.dp))
                         Button(
                             onClick = {
@@ -1810,12 +1926,15 @@ fun SettingsScreen(
                                 if (clean.isNotBlank()) {
                                     scope.launch {
                                         isSavingGroup = true
-                                        repository.setDefaultGroup(clean)
-                                        onDefaultGroupChange(clean)
-                                        repository.fetchAndStoreScheduleFor3Days("STUDENT", clean)
-                                        M3GlanceWidget.syncWidgetData(context, clean, false)
-                                        cacheInfo = repository.getCacheStatusSummary("STUDENT", clean)
-                                        actionMessage = "Основная группа сохранена: $clean"
+                                        val canonical = groupSuggestions.firstOrNull { it.equals(clean, ignoreCase = true) }
+                                            ?: repository.resolveCanonicalTarget("STUDENT", clean)
+                                        groupInput = canonical
+                                        repository.setDefaultGroup(canonical)
+                                        onDefaultGroupChange(canonical)
+                                        repository.fetchAndStoreScheduleFor3Days("STUDENT", canonical)
+                                        M3GlanceWidget.syncWidgetData(context, canonical, false)
+                                        cacheInfo = repository.getCacheStatusSummary("STUDENT", canonical)
+                                        actionMessage = "Основная группа сохранена: $canonical"
                                         isSavingGroup = false
                                     }
                                 }
@@ -1830,6 +1949,191 @@ fun SettingsScreen(
                                 Spacer(modifier = Modifier.width(6.dp))
                             }
                             Text("Сохранить и применить к виджету")
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 0.5: Primary Teacher Profile
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Person,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Основной преподаватель",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Используется по умолчанию в режиме преподавателя для быстрого доступа к расписанию.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    var teacherInput by remember { mutableStateOf(repository.getDefaultTeacher()) }
+                    var teacherSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+                    var isSearchingTeacher by remember { mutableStateOf(false) }
+                    var isSavingTeacher by remember { mutableStateOf(false) }
+
+                    LaunchedEffect(teacherInput) {
+                        val q = teacherInput.trim()
+                        if (q.length >= 2) {
+                            delay(120) // debounce typing
+                            isSearchingTeacher = true
+                            try {
+                                teacherSuggestions = TimeSyncBotApiClient.searchTeachers(q).take(5)
+                            } catch (e: Exception) {
+                                teacherSuggestions = emptyList()
+                            } finally {
+                                isSearchingTeacher = false
+                            }
+                        } else {
+                            teacherSuggestions = emptyList()
+                            isSearchingTeacher = false
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = teacherInput,
+                        onValueChange = { teacherInput = it },
+                        label = { Text("ФИО преподавателя") },
+                        placeholder = { Text("например: Долженкова М.Л.") },
+                        leadingIcon = {
+                            Icon(Icons.Default.Person, contentDescription = null)
+                        },
+                        trailingIcon = {
+                            if (isSearchingTeacher || isSavingTeacher) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else if (teacherInput.isNotBlank()) {
+                                IconButton(onClick = {
+                                    val clean = teacherInput.trim()
+                                    if (clean.isNotBlank()) {
+                                        scope.launch {
+                                            isSavingTeacher = true
+                                            val canonical = teacherSuggestions.firstOrNull { it.equals(clean, ignoreCase = true) }
+                                                ?: repository.resolveCanonicalTarget("TEACHER", clean)
+                                            teacherInput = canonical
+                                            repository.setDefaultTeacher(canonical)
+                                            repository.fetchAndStoreScheduleFor3Days("TEACHER", canonical)
+                                            actionMessage = "Преподаватель сохранён: $canonical"
+                                            teacherSuggestions = emptyList()
+                                            isSavingTeacher = false
+                                        }
+                                    }
+                                }) {
+                                    Icon(Icons.Default.Check, contentDescription = "Сохранить")
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    if (teacherSuggestions.isNotEmpty() && (teacherSuggestions.size > 1 || !teacherSuggestions.first().equals(teacherInput.trim(), ignoreCase = true))) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(text = "Найдено в базе ВятГУ:", style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            teacherSuggestions.forEach { suggestion ->
+                                FilterChip(
+                                    selected = teacherInput.trim().equals(suggestion, ignoreCase = true),
+                                    onClick = {
+                                        teacherInput = suggestion
+                                        teacherSuggestions = emptyList()
+                                        scope.launch {
+                                            isSavingTeacher = true
+                                            repository.setDefaultTeacher(suggestion)
+                                            repository.fetchAndStoreScheduleFor3Days("TEACHER", suggestion)
+                                            actionMessage = "Преподаватель установлен: $suggestion"
+                                            isSavingTeacher = false
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.Person, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text(suggestion) }
+                                )
+                            }
+                        }
+                    } else {
+                        val favoriteTeachers = remember { repository.getFavorites().filter { it.type == "TEACHER" } }
+                        if (favoriteTeachers.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(text = "Избранные преподаватели:", style = MaterialTheme.typography.labelSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                favoriteTeachers.forEach { fav ->
+                                    FilterChip(
+                                        selected = teacherInput.trim().equals(fav.name, ignoreCase = true),
+                                        onClick = {
+                                            teacherInput = fav.name
+                                            teacherSuggestions = emptyList()
+                                            scope.launch {
+                                                isSavingTeacher = true
+                                                repository.setDefaultTeacher(fav.name)
+                                                repository.fetchAndStoreScheduleFor3Days("TEACHER", fav.name)
+                                                actionMessage = "Преподаватель сохранён: ${fav.name}"
+                                                isSavingTeacher = false
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        },
+                                        label = { Text(fav.name) }
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (!teacherInput.trim().equals(repository.getDefaultTeacher(), ignoreCase = true)) {
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Button(
+                            onClick = {
+                                val clean = teacherInput.trim()
+                                if (clean.isNotBlank()) {
+                                    scope.launch {
+                                        isSavingTeacher = true
+                                        val canonical = teacherSuggestions.firstOrNull { it.equals(clean, ignoreCase = true) }
+                                            ?: repository.resolveCanonicalTarget("TEACHER", clean)
+                                        teacherInput = canonical
+                                        repository.setDefaultTeacher(canonical)
+                                        repository.fetchAndStoreScheduleFor3Days("TEACHER", canonical)
+                                        actionMessage = "Преподаватель сохранён: $canonical"
+                                        isSavingTeacher = false
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            if (isSavingTeacher) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                            } else {
+                                Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                            }
+                            Text("Сохранить преподавателя")
                         }
                     }
                 }

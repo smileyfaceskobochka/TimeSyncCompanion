@@ -222,55 +222,73 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         val cursor = db.query(
             TABLE_CACHED_DAYS,
-            arrayOf(COL_DAY_JSON),
-            "$COL_DAY_SCREEN = ? AND $COL_DAY_TARGET = ? AND $COL_DAY_DATE = ?",
-            arrayOf(screen, targetName, date),
+            arrayOf(COL_DAY_TARGET, COL_DAY_JSON),
+            "$COL_DAY_SCREEN = ? AND $COL_DAY_DATE = ?",
+            arrayOf(screen, date),
             null,
             null,
-            null,
-            "1"
+            null
         )
         return cursor.use {
-            if (it.moveToFirst()) it.getString(0) else null
+            val cleanTarget = targetName.trim()
+            while (it.moveToNext()) {
+                val dbTarget = it.getString(0)
+                if (dbTarget.equals(cleanTarget, ignoreCase = true)) {
+                    return@use it.getString(1)
+                }
+            }
+            null
         }
     }
 
     /**
-     * Checks if schedule for a given date is cached in SQLite.
+     * Checks if schedule for a given date is cached in SQLite (case-insensitive).
      */
     fun hasCachedDay(screen: String, targetName: String, date: String): Boolean {
         val db = readableDatabase
         val cursor = db.query(
             TABLE_CACHED_DAYS,
-            arrayOf(COL_DAY_ID),
-            "$COL_DAY_SCREEN = ? AND $COL_DAY_TARGET = ? AND $COL_DAY_DATE = ?",
-            arrayOf(screen, targetName, date),
+            arrayOf(COL_DAY_TARGET),
+            "$COL_DAY_SCREEN = ? AND $COL_DAY_DATE = ?",
+            arrayOf(screen, date),
             null,
             null,
-            null,
-            "1"
+            null
         )
-        return cursor.use { it.moveToFirst() }
+        return cursor.use {
+            val cleanTarget = targetName.trim()
+            while (it.moveToNext()) {
+                val dbTarget = it.getString(0)
+                if (dbTarget.equals(cleanTarget, ignoreCase = true)) {
+                    return@use true
+                }
+            }
+            false
+        }
     }
 
     /**
-     * Get list of dates currently cached for target.
+     * Get list of dates currently cached for target (case-insensitive).
      */
     fun getCachedDates(screen: String, targetName: String): List<String> {
         val db = readableDatabase
         val dates = mutableListOf<String>()
         val cursor = db.query(
             TABLE_CACHED_DAYS,
-            arrayOf(COL_DAY_DATE),
-            "$COL_DAY_SCREEN = ? AND $COL_DAY_TARGET = ?",
-            arrayOf(screen, targetName),
+            arrayOf(COL_DAY_TARGET, COL_DAY_DATE),
+            "$COL_DAY_SCREEN = ?",
+            arrayOf(screen),
             null,
             null,
             "$COL_DAY_DATE ASC"
         )
         cursor.use {
+            val cleanTarget = targetName.trim()
             while (it.moveToNext()) {
-                dates.add(it.getString(0))
+                val dbTarget = it.getString(0)
+                if (dbTarget.equals(cleanTarget, ignoreCase = true)) {
+                    dates.add(it.getString(1))
+                }
             }
         }
         return dates
@@ -310,48 +328,89 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val db = readableDatabase
         val cursor = db.query(
             TABLE_CACHED_DAYS,
-            arrayOf("MAX($COL_DAY_UPDATED_AT)"),
-            "$COL_DAY_SCREEN = ? AND $COL_DAY_TARGET = ?",
-            arrayOf(screen, targetName),
+            arrayOf(COL_DAY_TARGET, COL_DAY_UPDATED_AT),
+            "$COL_DAY_SCREEN = ?",
+            arrayOf(screen),
             null,
             null,
             null
         )
-        return cursor.use {
-            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
+        val cleanTarget = targetName.trim()
+        var maxTime: Long? = null
+        cursor.use {
+            while (it.moveToNext()) {
+                val dbTarget = it.getString(0)
+                if (dbTarget.equals(cleanTarget, ignoreCase = true)) {
+                    val time = it.getLong(1)
+                    if (maxTime == null || time > maxTime!!) {
+                        maxTime = time
+                    }
+                }
+            }
         }
+        return maxTime
+    }
+
+    /**
+     * Return all unique cached targets for the screen type.
+     */
+    fun getAllCachedTargets(screen: String): List<String> {
+        val db = readableDatabase
+        val targets = mutableListOf<String>()
+        val cursor = db.query(
+            true,
+            TABLE_CACHED_DAYS,
+            arrayOf(COL_DAY_TARGET),
+            "$COL_DAY_SCREEN = ?",
+            arrayOf(screen),
+            null,
+            null,
+            "$COL_DAY_TARGET ASC",
+            null
+        )
+        cursor.use {
+            while (it.moveToNext()) {
+                val t = it.getString(0)
+                if (!targets.any { existing -> existing.equals(t, ignoreCase = true) }) {
+                    targets.add(t)
+                }
+            }
+        }
+        return targets
     }
 
     // ================= Favorites Operations =================
 
     fun addFavorite(type: String, name: String) {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) return
         val db = writableDatabase
         val values = ContentValues().apply {
             put(COL_FAV_TYPE, type)
-            put(COL_FAV_NAME, name)
+            put(COL_FAV_NAME, cleanName)
             put(COL_FAV_ADDED_AT, System.currentTimeMillis())
         }
         db.insertWithOnConflict(TABLE_FAVORITES, null, values, SQLiteDatabase.CONFLICT_IGNORE)
     }
 
     fun removeFavorite(type: String, name: String) {
+        val cleanName = name.trim()
+        val allFavs = getFavorites()
+        val matched = allFavs.filter { it.type == type && it.name.equals(cleanName, ignoreCase = true) }
         val db = writableDatabase
-        db.delete(TABLE_FAVORITES, "$COL_FAV_TYPE = ? AND $COL_FAV_NAME = ?", arrayOf(type, name))
+        if (matched.isNotEmpty()) {
+            for (f in matched) {
+                db.delete(TABLE_FAVORITES, "$COL_FAV_TYPE = ? AND $COL_FAV_NAME = ?", arrayOf(type, f.name))
+            }
+        } else {
+            db.delete(TABLE_FAVORITES, "$COL_FAV_TYPE = ? AND $COL_FAV_NAME = ?", arrayOf(type, cleanName))
+        }
     }
 
     fun isFavorite(type: String, name: String): Boolean {
-        val db = readableDatabase
-        val cursor = db.query(
-            TABLE_FAVORITES,
-            arrayOf(COL_FAV_ID),
-            "$COL_FAV_TYPE = ? AND $COL_FAV_NAME = ?",
-            arrayOf(type, name),
-            null,
-            null,
-            null,
-            "1"
-        )
-        return cursor.use { it.moveToFirst() }
+        val cleanName = name.trim()
+        val allFavs = getFavorites()
+        return allFavs.any { it.type == type && it.name.equals(cleanName, ignoreCase = true) }
     }
 
     fun getFavorites(): List<FavoriteItem> {

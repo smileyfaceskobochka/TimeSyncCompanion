@@ -49,12 +49,13 @@ class ScheduleRepository(private val context: Context) {
         daysCount: Int = 3
     ): Result<Map<String, List<GroupedLessonItem>>> {
         return runCatching {
+            val resolvedTarget = resolveCanonicalTarget(screen, targetName)
             val startDateStr = startDate.format(DateTimeFormatter.ISO_DATE)
             val resultMap = mutableMapOf<String, List<GroupedLessonItem>>()
 
             if (screen == "TEACHER") {
                 val resp = TimeSyncBotApiClient.getTeacherSchedule(
-                    teacherName = targetName,
+                    teacherName = resolvedTarget,
                     days = daysCount,
                     date = startDateStr
                 )
@@ -80,7 +81,7 @@ class ScheduleRepository(private val context: Context) {
 
                     dbHelper.saveDaySchedule(
                         screen = screen,
-                        targetName = targetName,
+                        targetName = resolvedTarget,
                         date = date,
                         groupedLessonsJson = json.encodeToString(groupedItems),
                         lessonsCount = rawLessons.size,
@@ -90,7 +91,7 @@ class ScheduleRepository(private val context: Context) {
                 }
             } else {
                 val resp = TimeSyncBotApiClient.getGroupSchedule(
-                    groupName = targetName,
+                    groupName = resolvedTarget,
                     days = daysCount,
                     date = startDateStr
                 )
@@ -116,7 +117,7 @@ class ScheduleRepository(private val context: Context) {
 
                     dbHelper.saveDaySchedule(
                         screen = screen,
-                        targetName = targetName,
+                        targetName = resolvedTarget,
                         date = date,
                         groupedLessonsJson = json.encodeToString(groupedItems),
                         lessonsCount = rawLessons.size,
@@ -451,6 +452,64 @@ class ScheduleRepository(private val context: Context) {
             if (!getIsTeacherMode()) {
                 setSelectedQuery(clean)
             }
+        }
+    }
+
+    fun getDefaultTeacher(): String {
+        val saved = dbHelper.getSetting("default_teacher", "")
+        if (saved.isNotBlank()) {
+            return saved
+        }
+        return "Долженкова М.Л."
+    }
+
+    fun setDefaultTeacher(teacher: String) {
+        val clean = teacher.trim()
+        if (clean.isNotBlank()) {
+            dbHelper.setSetting("default_teacher", clean)
+            if (getIsTeacherMode()) {
+                setSelectedQuery(clean)
+            }
+        }
+    }
+
+    /**
+     * Resolves user typed query (group or teacher) to canonical casing if matching target exists.
+     * Checks local favorites -> local SQLite cached targets -> remote API search.
+     */
+    suspend fun resolveCanonicalTarget(screen: String, input: String): String {
+        val clean = input.trim()
+        if (clean.isBlank()) return clean
+
+        // 1. Check local favorites
+        val favMatch = getFavorites().firstOrNull { it.type == screen && it.name.equals(clean, ignoreCase = true) }
+        if (favMatch != null) return favMatch.name
+
+        // 2. Check local SQLite cached targets
+        val localTargets = dbHelper.getAllCachedTargets(screen)
+        val localMatch = localTargets.firstOrNull { it.equals(clean, ignoreCase = true) }
+        if (localMatch != null) return localMatch
+
+        // 3. Check default settings
+        if (screen == "TEACHER") {
+            val defTeacher = getDefaultTeacher()
+            if (defTeacher.equals(clean, ignoreCase = true)) return defTeacher
+        } else {
+            val defGroup = getDefaultGroup()
+            if (defGroup.equals(clean, ignoreCase = true)) return defGroup
+        }
+
+        // 4. Remote API dynamic lookup for exact case-insensitive match
+        return try {
+            if (screen == "TEACHER") {
+                val results = TimeSyncBotApiClient.searchTeachers(clean)
+                results.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean
+            } else {
+                val results = TimeSyncBotApiClient.searchGroups(clean)
+                results.firstOrNull { it.equals(clean, ignoreCase = true) } ?: clean
+            }
+        } catch (e: Exception) {
+            clean
         }
     }
 
