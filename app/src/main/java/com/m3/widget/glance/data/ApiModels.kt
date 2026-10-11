@@ -94,7 +94,8 @@ data class SubgroupDetail(
     val subgroup: String? = null,
     val teacher: String? = null,
     val location: String? = null,
-    val classType: String? = null
+    val classType: String? = null,
+    val subject: String? = null
 )
 
 @Serializable

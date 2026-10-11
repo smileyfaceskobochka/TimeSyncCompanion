@@ -180,7 +180,22 @@ class ScheduleRepository(private val context: Context) {
                 if (matchingDetails.isEmpty()) {
                     null
                 } else {
+                    val distinctSubjects = matchingDetails.mapNotNull { it.subject }.distinct()
+                    val title = if (distinctSubjects.size == 1) {
+                        distinctSubjects.first()
+                    } else if (distinctSubjects.size > 1) {
+                        "По выбору (${distinctSubjects.size} напр.)"
+                    } else {
+                        item.subject
+                    }
+                    val secInfo = if (distinctSubjects.size > 1) {
+                        distinctSubjects.joinToString(" • ")
+                    } else {
+                        matchingDetails.firstOrNull()?.teacher ?: item.secondaryInfo
+                    }
                     item.copy(
+                        subject = title,
+                        secondaryInfo = secInfo,
                         details = matchingDetails,
                         count = matchingDetails.size,
                         location = matchingDetails.firstOrNull()?.location ?: item.location
@@ -190,18 +205,35 @@ class ScheduleRepository(private val context: Context) {
         }
     }
 
+    private fun cleanSubjectAndTeacher(rawSubject: String, rawTeacher: String?): Pair<String, String?> {
+        val cleanSubj = rawSubject.trim().trimEnd('"', ' ', '.')
+        if (!rawTeacher.isNullOrBlank()) {
+            return cleanSubj to rawTeacher.trim()
+        }
+        val teacherRegex = Regex("""\s+([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ]\.(?:\s?[А-ЯЁ]\.)?)\s*"?$""")
+        val match = teacherRegex.find(cleanSubj)
+        return if (match != null) {
+            val teacher = match.groupValues[1].trim()
+            val subject = cleanSubj.substring(0, match.range.first).trim().trimEnd('"', ' ', '.')
+            subject to teacher
+        } else {
+            cleanSubj to null
+        }
+    }
+
     private fun groupTeacherLessons(rawLessons: List<TeacherLesson>): List<GroupedLessonItem> {
         val result = mutableListOf<GroupedLessonItem>()
-        val grouped = rawLessons.groupBy { "${it.pairNumber ?: 0}__${it.subject.trim()}" }
+        val grouped = rawLessons.groupBy { it.pairNumber ?: 0 }
         var idx = 0
 
-        for ((_, list) in grouped) {
+        for ((pairNum, list) in grouped) {
             val first = list.first()
             val timeStr = if (!first.startTime.isNullOrBlank() && !first.endTime.isNullOrBlank()) {
                 "${first.startTime}-${first.endTime}"
             } else first.startTime ?: ""
 
             val details = list.map { l ->
+                val (cleanSubj, _) = cleanSubjectAndTeacher(l.subject, null)
                 val loc = when {
                     l.building != null && l.room != null -> "${l.building}-${l.room}"
                     l.room != null -> "ауд. ${l.room}"
@@ -211,10 +243,12 @@ class ScheduleRepository(private val context: Context) {
                     subgroup = l.groupName,
                     teacher = null,
                     location = loc,
-                    classType = l.classType
+                    classType = l.classType,
+                    subject = cleanSubj
                 )
             }
 
+            val distinctSubjects = details.mapNotNull { it.subject }.distinct()
             val commonLoc = if (details.mapNotNull { it.location }.distinct().size == 1) {
                 details.firstNotNullOfOrNull { it.location }
             } else null
@@ -223,15 +257,29 @@ class ScheduleRepository(private val context: Context) {
                 details.firstNotNullOfOrNull { it.subgroup }
             } else null
 
+            val title: String
+            val classType: String?
+            val secondaryInfo: String?
+
+            if (distinctSubjects.size <= 1) {
+                title = distinctSubjects.firstOrNull() ?: first.subject
+                classType = first.classType
+                secondaryInfo = commonGroup ?: "${list.size} групп(ы)"
+            } else {
+                title = "По выбору (${distinctSubjects.size} напр.)"
+                classType = if (list.mapNotNull { it.classType }.distinct().size == 1) list.first().classType else "Траектории"
+                secondaryInfo = distinctSubjects.joinToString(" • ")
+            }
+
             result.add(
                 GroupedLessonItem(
-                    id = "item_${first.pairNumber}_$idx",
+                    id = "item_${first.pairNumber ?: pairNum}_$idx",
                     pairNumber = first.pairNumber,
                     time = timeStr,
-                    subject = first.subject,
-                    classType = first.classType,
+                    subject = title,
+                    classType = classType,
                     location = commonLoc,
-                    secondaryInfo = commonGroup ?: "${list.size} групп(ы)",
+                    secondaryInfo = secondaryInfo,
                     count = list.size,
                     details = details
                 )
@@ -243,16 +291,18 @@ class ScheduleRepository(private val context: Context) {
 
     private fun groupStudentLessons(rawLessons: List<StudentLesson>): List<GroupedLessonItem> {
         val result = mutableListOf<GroupedLessonItem>()
-        val grouped = rawLessons.groupBy { "${it.pairNumber ?: 0}__${it.subject.trim()}" }
+        // Group lessons by pair number to collapse elective tracks at the same hour into a single card
+        val grouped = rawLessons.groupBy { it.pairNumber ?: 0 }
         var idx = 0
 
-        for ((_, list) in grouped) {
+        for ((pairNum, list) in grouped) {
             val first = list.first()
             val timeStr = if (!first.startTime.isNullOrBlank() && !first.endTime.isNullOrBlank()) {
                 "${first.startTime}-${first.endTime}"
             } else first.startTime ?: ""
 
             val details = list.map { l ->
+                val (cleanSubj, cleanTeacher) = cleanSubjectAndTeacher(l.subject, l.teacher)
                 val loc = when {
                     l.building != null && l.room != null -> "${l.building}-${l.room}"
                     l.room != null -> "ауд. ${l.room}"
@@ -261,12 +311,14 @@ class ScheduleRepository(private val context: Context) {
                 val subLabel = if (l.subgroup != null) "${l.subgroup} подгр." else null
                 SubgroupDetail(
                     subgroup = subLabel,
-                    teacher = l.teacher,
+                    teacher = cleanTeacher,
                     location = loc,
-                    classType = l.classType
+                    classType = l.classType,
+                    subject = cleanSubj
                 )
             }
 
+            val distinctSubjects = details.mapNotNull { it.subject }.distinct()
             val commonTeacher = if (details.mapNotNull { it.teacher }.distinct().size == 1) {
                 details.firstNotNullOfOrNull { it.teacher }
             } else null
@@ -275,15 +327,29 @@ class ScheduleRepository(private val context: Context) {
                 details.firstNotNullOfOrNull { it.location }
             } else null
 
+            val title: String
+            val classType: String?
+            val secondaryInfo: String?
+
+            if (distinctSubjects.size <= 1) {
+                title = distinctSubjects.firstOrNull() ?: first.subject
+                classType = first.classType
+                secondaryInfo = commonTeacher ?: if (list.size > 1) "${list.size} подгрупп(ы)" else commonLoc
+            } else {
+                title = "По выбору (${distinctSubjects.size} напр.)"
+                classType = if (list.mapNotNull { it.classType }.distinct().size == 1) list.first().classType else "Траектории"
+                secondaryInfo = distinctSubjects.joinToString(" • ")
+            }
+
             result.add(
                 GroupedLessonItem(
-                    id = "item_${first.pairNumber}_$idx",
+                    id = "item_${first.pairNumber ?: pairNum}_$idx",
                     pairNumber = first.pairNumber,
                     time = timeStr,
-                    subject = first.subject,
-                    classType = first.classType,
+                    subject = title,
+                    classType = classType,
                     location = commonLoc,
-                    secondaryInfo = commonTeacher ?: "${list.size} подгрупп(ы)",
+                    secondaryInfo = secondaryInfo,
                     count = list.size,
                     details = details
                 )

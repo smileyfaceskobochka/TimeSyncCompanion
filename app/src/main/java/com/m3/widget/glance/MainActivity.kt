@@ -577,8 +577,14 @@ fun LessonItemRowView(
     isExpanded: Boolean,
     onToggleExpand: (String) -> Unit
 ) {
+    val isMultiEntry = item.count > 1 || item.details.size > 1
     OutlinedCard(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (isMultiEntry) Modifier.clickable { onToggleExpand(item.id) }
+                else Modifier
+            ),
         shape = RoundedCornerShape(12.dp)
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
@@ -622,40 +628,52 @@ fun LessonItemRowView(
                 }
 
                 // Drop-down toggle if multi-entry
-                if (item.count > 1) {
+                if (isMultiEntry) {
                     IconButton(onClick = { onToggleExpand(item.id) }) {
                         Icon(
                             imageVector = if (isExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                            contentDescription = null
+                            contentDescription = if (isExpanded) "Свернуть" else "Развернуть"
                         )
                     }
                 }
             }
 
-            if (item.count > 1 && isExpanded) {
+            if (isMultiEntry && isExpanded) {
                 Spacer(modifier = Modifier.height(8.dp))
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp)
+                        .padding(start = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     item.details.forEach { detail ->
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        Card(
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = CardDefaults.cardColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            ),
+                            shape = RoundedCornerShape(8.dp)
                         ) {
-                            Text(
-                                text = "• ${detail.subgroup ?: detail.teacher ?: "Подгруппа"}",
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.weight(1f)
-                            )
-                            detail.location?.let {
+                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                val trackTitle = detail.subject ?: detail.subgroup ?: detail.teacher ?: "Занятие"
                                 Text(
-                                    text = it,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
+                                    text = "▫️ $trackTitle",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.SemiBold
                                 )
+                                val detailMeta = listOfNotNull(
+                                    detail.classType,
+                                    detail.subgroup?.takeIf { detail.subject != null },
+                                    detail.teacher?.let { "👤 $it" },
+                                    detail.location?.let { "📍 $it" }
+                                ).joinToString(" • ")
+                                if (detailMeta.isNotBlank()) {
+                                    Text(
+                                        text = detailMeta,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }

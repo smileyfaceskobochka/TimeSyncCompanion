@@ -136,4 +136,52 @@ class ApiModelsSerializationTest {
         assertEquals(2, decoded[0].pairNumber)
         assertEquals(2, decoded[0].details.size)
     }
+
+    @Test
+    fun testMultiTrackElectiveGroupingRoundTrip() {
+        val electiveItem = GroupedLessonItem(
+            id = "item_2_0",
+            pairNumber = 2,
+            time = "10:00-11:30",
+            subject = "По выбору (3 напр.)",
+            classType = "Лекция",
+            location = null,
+            secondaryInfo = "Разработка Web-приложений • Проектирование систем на ПЛИС • ООАиП",
+            count = 3,
+            details = listOf(
+                SubgroupDetail(
+                    subgroup = null,
+                    teacher = "Болотов Ф.Е.",
+                    location = "1-126",
+                    classType = "Лекция",
+                    subject = "Разработка Web-приложений"
+                ),
+                SubgroupDetail(
+                    subgroup = null,
+                    teacher = "Крутиков А.К.",
+                    location = "1-312",
+                    classType = "Лекция",
+                    subject = "Проектирование систем на ПЛИС"
+                ),
+                SubgroupDetail(
+                    subgroup = null,
+                    teacher = "Левина В.Г.",
+                    location = "2-202",
+                    classType = "Лекция",
+                    subject = "Объектно-ориентированный анализ и проектирование"
+                )
+            )
+        )
+
+        val encoded = json.encodeToString(listOf(electiveItem))
+        val decoded = json.decodeFromString<List<GroupedLessonItem>>(encoded)
+
+        assertEquals(1, decoded.size)
+        val first = decoded[0]
+        assertEquals(3, first.count)
+        assertEquals(3, first.details.size)
+        assertEquals("Разработка Web-приложений", first.details[0].subject)
+        assertEquals("Болотов Ф.Е.", first.details[0].teacher)
+        assertEquals("1-126", first.details[0].location)
+    }
 }
