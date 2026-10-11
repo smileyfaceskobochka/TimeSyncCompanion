@@ -24,24 +24,50 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Alarm
+import androidx.compose.material.icons.filled.AltRoute
+import androidx.compose.material.icons.filled.BrightnessAuto
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.CalendarViewWeek
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Class
+import androidx.compose.material.icons.filled.CloudDone
+import androidx.compose.material.icons.filled.CloudQueue
+import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DateRange
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Domain
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.EventBusy
+import androidx.compose.material.icons.filled.EventRepeat
+import androidx.compose.material.icons.filled.FilterAlt
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.HourglassEmpty
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.MeetingRoom
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsActive
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Storage
+import androidx.compose.material.icons.filled.Sync
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -52,6 +78,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -73,7 +100,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.m3.widget.glance.data.CurriculumRecord
 import com.m3.widget.glance.data.FavoriteItem
 import com.m3.widget.glance.data.FreeRoomsResponse
 import com.m3.widget.glance.data.GroupedLessonItem
@@ -81,13 +107,13 @@ import com.m3.widget.glance.data.HealthResponse
 import com.m3.widget.glance.data.ScheduleRepository
 import com.m3.widget.glance.data.TimeSyncBotApiClient
 import com.m3.widget.glance.notification.ScheduleNotificationManager
+import com.m3.widget.glance.ui.theme.TimeSyncTheme
 import com.m3.widget.glance.widget.M3GlanceWidget
 import com.m3.widget.glance.worker.WorkManagerScheduler
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
-import java.time.temporal.TemporalAdjusters
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -95,9 +121,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         ScheduleNotificationManager.initChannels(applicationContext)
         setContent {
-            MaterialTheme {
-                TimeSyncCompanionApp()
-            }
+            TimeSyncCompanionApp()
         }
     }
 }
@@ -113,50 +137,96 @@ enum class NavigationScreen(val title: String, val icon: androidx.compose.ui.gra
 fun TimeSyncCompanionApp() {
     val context = LocalContext.current
     val repository = remember { ScheduleRepository(context) }
+
+    // Persistent theme preferences (wallpaper dynamic colors & light/dark modes)
+    var themeMode by remember { mutableStateOf(repository.getThemeMode()) }
+    var dynamicColor by remember { mutableStateOf(repository.getDynamicColor()) }
+
+    // Persistent selection: NEVER revert selected group/teacher on tab switch or app reload
+    var isTeacher by remember { mutableStateOf(repository.getIsTeacherMode()) }
+    var targetQuery by remember { mutableStateOf(repository.getSelectedQuery()) }
+
     var currentScreen by remember { mutableStateOf(NavigationScreen.SCHEDULE) }
 
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        bottomBar = {
-            NavigationBar {
-                NavigationScreen.entries.forEach { screen ->
-                    NavigationBarItem(
-                        selected = currentScreen == screen,
-                        onClick = { currentScreen = screen },
-                        icon = { Icon(screen.icon, contentDescription = screen.title) },
-                        label = { Text(screen.title) }
-                    )
+    TimeSyncTheme(
+        themeMode = themeMode,
+        dynamicColor = dynamicColor
+    ) {
+        Scaffold(
+            modifier = Modifier.fillMaxSize(),
+            bottomBar = {
+                NavigationBar {
+                    NavigationScreen.entries.forEach { screen ->
+                        NavigationBarItem(
+                            selected = currentScreen == screen,
+                            onClick = { currentScreen = screen },
+                            icon = { Icon(screen.icon, contentDescription = screen.title) },
+                            label = { Text(screen.title) }
+                        )
+                    }
                 }
             }
-        }
-    ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
-            when (currentScreen) {
-                NavigationScreen.SCHEDULE -> ScheduleScreen(repository)
-                NavigationScreen.OCCUPANCY -> OccupancyScreen()
-                NavigationScreen.MEETINGS -> MeetingsScreen()
-                NavigationScreen.SETTINGS -> SettingsScreen(repository)
+        ) { innerPadding ->
+            Box(modifier = Modifier.padding(innerPadding)) {
+                when (currentScreen) {
+                    NavigationScreen.SCHEDULE -> ScheduleScreen(
+                        repository = repository,
+                        isTeacher = isTeacher,
+                        onIsTeacherChange = { newTeacherMode ->
+                            isTeacher = newTeacherMode
+                            repository.setIsTeacherMode(newTeacherMode)
+                        },
+                        targetQuery = targetQuery,
+                        onTargetQueryChange = { newQuery ->
+                            targetQuery = newQuery
+                            repository.setSelectedQuery(newQuery)
+                        }
+                    )
+                    NavigationScreen.OCCUPANCY -> OccupancyScreen()
+                    NavigationScreen.MEETINGS -> MeetingsScreen()
+                    NavigationScreen.SETTINGS -> SettingsScreen(
+                        repository = repository,
+                        themeMode = themeMode,
+                        onThemeModeChange = { newMode ->
+                            themeMode = newMode
+                            repository.setThemeMode(newMode)
+                        },
+                        dynamicColor = dynamicColor,
+                        onDynamicColorChange = { newDynamic ->
+                            dynamicColor = newDynamic
+                            repository.setDynamicColor(newDynamic)
+                        }
+                    )
+                }
             }
         }
     }
 }
 
 /**
- * Main Schedule Screen with 3-Day, Week, and Next-Week navigation, Favorites, Subgroups, and Expandable Cards.
+ * Main Schedule Screen with 3-Day, Week, and Next-Week navigation, Favorites, Subgroups, and Collapsible Cards.
  */
 @Composable
-fun ScheduleScreen(repository: ScheduleRepository) {
+fun ScheduleScreen(
+    repository: ScheduleRepository,
+    isTeacher: Boolean,
+    onIsTeacherChange: (Boolean) -> Unit,
+    targetQuery: String,
+    onTargetQueryChange: (String) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
-    var isTeacher by remember { mutableStateOf(false) }
-    var targetQuery by remember { mutableStateOf("ИВТб-1301-06-00") }
-    var selectedPeriodMode by remember { mutableIntStateOf(0) } // 0 = 3 Дня, 1 = Неделя, 2 = След. неделя
+    var lastStudentGroup by remember { mutableStateOf(if (!isTeacher) targetQuery else "ИВТб-1301-06-00") }
+    var lastTeacherName by remember { mutableStateOf(if (isTeacher) targetQuery else "Долженкова М.Л.") }
+
+    var selectedPeriodMode by remember { mutableIntStateOf(repository.getDefaultPeriodMode()) }
     var selectedDayOffset by remember { mutableIntStateOf(0) } // 0 = Сегодня, 1 = Завтра, 2 = Послезавтра
     var selectedSubgroup by remember { mutableIntStateOf(repository.getActiveSubgroup()) }
 
     var isLoading by remember { mutableStateOf(false) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
+    var isStatusError by remember { mutableStateOf(false) }
     var favorites by remember { mutableStateOf<List<FavoriteItem>>(emptyList()) }
     var isFavoriteTarget by remember { mutableStateOf(false) }
     var searchSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
@@ -180,7 +250,6 @@ fun ScheduleScreen(repository: ScheduleRepository) {
 
             try {
                 if (selectedPeriodMode == 0) {
-                    // 3-day window
                     val today = LocalDate.now()
                     if (forceFetch) {
                         val res = repository.fetchAndStoreScheduleFor3Days(screen, target, today)
@@ -202,14 +271,15 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                         }
                     }
                 } else {
-                    // Week or Next Week
                     val isNext = selectedPeriodMode == 2
                     val res = repository.fetchWeekSchedule(screen, target, isNext)
                     scheduleMap = res.getOrDefault(emptyMap())
                 }
-                statusMessage = "✅ Обновлено из SQLite/API"
+                statusMessage = "Обновлено из базы SQLite"
+                isStatusError = false
             } catch (e: Exception) {
-                statusMessage = "❌ Ошибка: ${e.localizedMessage}"
+                statusMessage = "Ошибка: ${e.localizedMessage}"
+                isStatusError = true
             } finally {
                 isLoading = false
             }
@@ -240,16 +310,16 @@ fun ScheduleScreen(repository: ScheduleRepository) {
             .fillMaxSize()
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        // Top App Bar / Title
+        // Top App Bar
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
             Icon(
-                imageVector = Icons.Default.School,
+                imageVector = Icons.Default.CalendarMonth,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(28.dp).padding(end = 8.dp)
+                modifier = Modifier.size(26.dp).padding(end = 6.dp)
             )
             Text(
                 text = "TimeSync Companion",
@@ -258,7 +328,7 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                 modifier = Modifier.weight(1f)
             )
 
-            // Refresh & Sync to Widget
+            // Force Refresh Button
             IconButton(
                 onClick = {
                     loadScheduleFromLocalOrApi(forceFetch = true)
@@ -271,14 +341,14 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                 if (isLoading) {
                     CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
                 } else {
-                    Icon(imageVector = Icons.Default.Refresh, contentDescription = "Синхронизировать")
+                    Icon(imageVector = Icons.Default.Refresh, contentDescription = "Обновить расписание")
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
-        // Student vs Teacher Mode Toggle & Favorite Star
+        // Student vs Teacher Mode Selection (Material Chips with Icons)
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -287,18 +357,31 @@ fun ScheduleScreen(repository: ScheduleRepository) {
             FilterChip(
                 selected = !isTeacher,
                 onClick = {
-                    isTeacher = false
-                    targetQuery = "ИВТб-1301-06-00"
+                    if (isTeacher) {
+                        lastTeacherName = targetQuery
+                        onIsTeacherChange(false)
+                        onTargetQueryChange(lastStudentGroup)
+                    }
                 },
-                label = { Text("🎓 Группа") }
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.School, contentDescription = null, modifier = Modifier.size(18.dp))
+                },
+                label = { Text("Студент") }
             )
+
             FilterChip(
                 selected = isTeacher,
                 onClick = {
-                    isTeacher = true
-                    targetQuery = "Долженкова М.Л."
+                    if (!isTeacher) {
+                        lastStudentGroup = targetQuery
+                        onIsTeacherChange(true)
+                        onTargetQueryChange(lastTeacherName)
+                    }
                 },
-                label = { Text("👨‍🏫 Преподаватель") }
+                leadingIcon = {
+                    Icon(imageVector = Icons.Default.Person, contentDescription = null, modifier = Modifier.size(18.dp))
+                },
+                label = { Text("Преподаватель") }
             )
 
             Spacer(modifier = Modifier.weight(1f))
@@ -322,7 +405,7 @@ fun ScheduleScreen(repository: ScheduleRepository) {
 
         // Favorites Bar (Horizontal chip list for quick switching)
         if (favorites.isNotEmpty()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             LazyRow(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
@@ -332,12 +415,14 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                     FilterChip(
                         selected = isCurrent,
                         onClick = {
-                            isTeacher = (fav.type == "TEACHER")
-                            targetQuery = fav.name
+                            val newTeacherMode = (fav.type == "TEACHER")
+                            onIsTeacherChange(newTeacherMode)
+                            onTargetQueryChange(fav.name)
+                            if (newTeacherMode) lastTeacherName = fav.name else lastStudentGroup = fav.name
                         },
                         leadingIcon = {
                             Icon(
-                                imageVector = if (fav.type == "TEACHER") Icons.Default.Person else Icons.Default.Group,
+                                imageVector = if (fav.type == "TEACHER") Icons.Default.Person else Icons.Default.School,
                                 contentDescription = null,
                                 modifier = Modifier.size(16.dp)
                             )
@@ -348,12 +433,21 @@ fun ScheduleScreen(repository: ScheduleRepository) {
             }
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // Target Input & Autocomplete Suggestions
         OutlinedTextField(
             value = targetQuery,
-            onValueChange = { targetQuery = it },
+            onValueChange = {
+                onTargetQueryChange(it)
+                if (isTeacher) lastTeacherName = it else lastStudentGroup = it
+            },
+            leadingIcon = {
+                Icon(
+                    imageVector = if (isTeacher) Icons.Default.Person else Icons.Default.School,
+                    contentDescription = null
+                )
+            },
             label = { Text(if (isTeacher) "ФИО преподавателя" else "Название группы") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
@@ -366,42 +460,65 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
                         modifier = Modifier.clickable {
-                            targetQuery = suggestion
+                            onTargetQueryChange(suggestion)
+                            if (isTeacher) lastTeacherName = suggestion else lastStudentGroup = suggestion
                             searchSuggestions = emptyList()
                         }
                     ) {
-                        Text(
-                            text = suggestion,
-                            style = MaterialTheme.typography.labelSmall,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                        )
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = null,
+                                modifier = Modifier.size(12.dp).padding(end = 4.dp),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = suggestion,
+                                style = MaterialTheme.typography.labelSmall
+                            )
+                        }
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(10.dp))
+        Spacer(modifier = Modifier.height(8.dp))
 
-        // Period Mode Switcher [ 📅 3 Дня | 🗓️ Неделя | ⏭️ След. неделя ]
+        // Period Mode Switcher [ 3 Дня | Неделя | След. неделя ] with Material Icons
         TabRow(selectedTabIndex = selectedPeriodMode) {
             Tab(
                 selected = selectedPeriodMode == 0,
-                onClick = { selectedPeriodMode = 0 },
-                text = { Text("3 Дня") }
+                onClick = {
+                    selectedPeriodMode = 0
+                    repository.setDefaultPeriodMode(0)
+                },
+                icon = { Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                text = { Text("3 дня") }
             )
             Tab(
                 selected = selectedPeriodMode == 1,
-                onClick = { selectedPeriodMode = 1 },
+                onClick = {
+                    selectedPeriodMode = 1
+                    repository.setDefaultPeriodMode(1)
+                },
+                icon = { Icon(Icons.Default.CalendarViewWeek, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 text = { Text("Неделя") }
             )
             Tab(
                 selected = selectedPeriodMode == 2,
-                onClick = { selectedPeriodMode = 2 },
+                onClick = {
+                    selectedPeriodMode = 2
+                    repository.setDefaultPeriodMode(2)
+                },
+                icon = { Icon(Icons.Default.EventRepeat, contentDescription = null, modifier = Modifier.size(18.dp)) },
                 text = { Text("След. неделя") }
             )
         }
 
-        Spacer(modifier = Modifier.height(8.dp))
+        Spacer(modifier = Modifier.height(6.dp))
 
         // Subgroup Selector [ Все | 1 подгр. | 2 подгр. ]
         if (!isTeacher) {
@@ -410,6 +527,12 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 modifier = Modifier.fillMaxWidth()
             ) {
+                Icon(
+                    imageVector = Icons.Default.Group,
+                    contentDescription = null,
+                    modifier = Modifier.size(16.dp),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                )
                 Text(text = "Подгруппа:", style = MaterialTheme.typography.labelMedium)
                 listOf(0 to "Все", 1 to "1 подгр.", 2 to "2 подгр.").forEach { (idx, label) ->
                     FilterChip(
@@ -425,12 +548,12 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                     )
                 }
             }
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
         }
 
         // Schedule Content Area
         if (selectedPeriodMode == 0) {
-            // 3-Day View with Day Selector Pills [ Сегодня | Завтра | Послезавтра ]
+            // 3-Day View with Day Selector Pills
             val daysLabels = listOf("Сегодня", "Завтра", "Послезавтра")
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -447,7 +570,7 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                 }
             }
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
             val targetDate = LocalDate.now().plusDays(selectedDayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val rawLessons = scheduleMap[targetDate] ?: emptyList()
@@ -462,11 +585,20 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                 }
             )
         } else {
-            // Week / Next Week View (Expandable Day blocks, like /week and /next_week in bot)
+            // Week / Next Week View
             val sortedDates = scheduleMap.keys.sorted()
             if (sortedDates.isEmpty() && !isLoading) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Расписание на неделю отсутствует", style = MaterialTheme.typography.bodyMedium)
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            imageVector = Icons.Default.EventBusy,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(48.dp)
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text("Расписание на неделю отсутствует", style = MaterialTheme.typography.bodyMedium)
+                    }
                 }
             } else {
                 LazyColumn(
@@ -493,7 +625,7 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                                             fontWeight = FontWeight.Bold
                                         )
                                         Text(
-                                            text = if (lessons.isEmpty()) "Занятий нет (выходной)" else "${lessons.size} пар(ы)",
+                                            text = if (lessons.isEmpty()) "Занятий нет" else "${lessons.size} пар(ы)",
                                             style = MaterialTheme.typography.bodySmall,
                                             color = MaterialTheme.colorScheme.onSurfaceVariant
                                         )
@@ -507,11 +639,23 @@ fun ScheduleScreen(repository: ScheduleRepository) {
                                 AnimatedVisibility(visible = isDayExpanded) {
                                     Column(modifier = Modifier.padding(top = 10.dp)) {
                                         if (lessons.isEmpty()) {
-                                            Text(
-                                                text = "В этот день занятий не запланировано",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                modifier = Modifier.padding(vertical = 4.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.EventBusy,
+                                                    contentDescription = null,
+                                                    modifier = Modifier.size(16.dp),
+                                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "В этот день занятий не запланировано",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
                                         } else {
                                             lessons.forEach { item ->
                                                 LessonItemRowView(
@@ -548,10 +692,17 @@ fun DayScheduleList(
             colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
         ) {
             Column(
-                modifier = Modifier.fillMaxWidth().padding(24.dp),
+                modifier = Modifier.fillMaxWidth().padding(28.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("🎉 Занятий нет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                Icon(
+                    imageVector = Icons.Default.EventBusy,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(44.dp)
+                )
+                Spacer(modifier = Modifier.height(8.dp))
+                Text("Занятий нет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                 Text("Свободный день ($dateStr)", style = MaterialTheme.typography.bodySmall)
             }
         }
@@ -656,16 +807,24 @@ fun LessonItemRowView(
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 val trackTitle = detail.subject ?: detail.subgroup ?: detail.teacher ?: "Занятие"
-                                Text(
-                                    text = "▫️ $trackTitle",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    fontWeight = FontWeight.SemiBold
-                                )
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Default.AltRoute,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(14.dp).padding(end = 4.dp),
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = trackTitle,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
                                 val detailMeta = listOfNotNull(
                                     detail.classType,
                                     detail.subgroup?.takeIf { detail.subject != null },
-                                    detail.teacher?.let { "👤 $it" },
-                                    detail.location?.let { "📍 $it" }
+                                    detail.teacher?.let { "Преп. $it" },
+                                    detail.location?.let { "Ауд. $it" }
                                 ).joinToString(" • ")
                                 if (detailMeta.isNotBlank()) {
                                     Text(
@@ -684,7 +843,7 @@ fun LessonItemRowView(
 }
 
 /**
- * Screen 2: Classroom Occupancy / Free Classrooms (Свободные аудитории)
+ * Screen 2: Classroom Occupancy / Free Classrooms
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -735,13 +894,21 @@ fun OccupancyScreen() {
             .fillMaxSize()
             .padding(16.dp)
     ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.MeetingRoom,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(26.dp).padding(end = 6.dp)
+            )
+            Text(
+                text = "Свободные аудитории",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
         Text(
-            text = "🏫 Свободные аудитории",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-        Text(
-            text = "Поиск пустых аудиторий в корпусах ВятГУ для самостоятельной работы и встреч",
+            text = "Поиск свободных аудиторий в корпусах ВятГУ для подготовки и отдыха",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
@@ -804,11 +971,21 @@ fun OccupancyScreen() {
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.errorContainer),
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Text(
-                    text = "Ошибка загрузки: $errorMessage",
-                    modifier = Modifier.padding(14.dp),
-                    color = MaterialTheme.colorScheme.onErrorContainer
-                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(14.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ErrorOutline,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onErrorContainer,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                    Text(
+                        text = "Ошибка загрузки: $errorMessage",
+                        color = MaterialTheme.colorScheme.onErrorContainer
+                    )
+                }
             }
         } else {
             val rooms = freeRoomsResponse?.freeRooms ?: emptyList()
@@ -859,7 +1036,7 @@ fun OccupancyScreen() {
 }
 
 /**
- * Screen 3: Meetings & Common Free Windows Finder (Поиск свободных окон между группами)
+ * Screen 3: Meetings & Common Free Windows Finder
  */
 @Composable
 fun MeetingsScreen() {
@@ -875,11 +1052,19 @@ fun MeetingsScreen() {
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        Text(
-            text = "🤝 Поиск общих окон",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.Groups,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(26.dp).padding(end = 6.dp)
+            )
+            Text(
+                text = "Поиск общих окон",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+        }
         Text(
             text = "Находит общие свободные пары, когда ни у одной из групп нет занятий",
             style = MaterialTheme.typography.bodySmall,
@@ -891,6 +1076,7 @@ fun MeetingsScreen() {
         OutlinedTextField(
             value = group1,
             onValueChange = { group1 = it },
+            leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
             label = { Text("Первая группа") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
@@ -901,6 +1087,7 @@ fun MeetingsScreen() {
         OutlinedTextField(
             value = group2,
             onValueChange = { group2 = it },
+            leadingIcon = { Icon(Icons.Default.School, contentDescription = null) },
             label = { Text("Вторая группа") },
             modifier = Modifier.fillMaxWidth(),
             singleLine = true
@@ -921,7 +1108,7 @@ fun MeetingsScreen() {
                         )
                         freeSlots = resp.freePairs
                         statusText = if (resp.hasCommonSlots) {
-                            "Найдено ${resp.freePairs.size} общих свободных пар!"
+                            "Найдено ${resp.freePairs.size} общих свободных пар"
                         } else {
                             "Общих свободных окон на сегодня не найдено."
                         }
@@ -938,8 +1125,11 @@ fun MeetingsScreen() {
             if (isLoading) {
                 CircularProgressIndicator(color = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
                 Spacer(modifier = Modifier.width(8.dp))
+            } else {
+                Icon(Icons.Default.GroupAdd, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(6.dp))
             }
-            Text("Найти свободные окна")
+            Text("Найти общие окна")
         }
 
         Spacer(modifier = Modifier.height(14.dp))
@@ -966,6 +1156,12 @@ fun MeetingsScreen() {
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(14.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(end = 10.dp)
+                            )
                             Text(
                                 text = "${slot.pairNumber} пара",
                                 style = MaterialTheme.typography.titleMedium,
@@ -983,181 +1179,491 @@ fun MeetingsScreen() {
 }
 
 /**
- * Screen 4: Settings & Hub (Notifications, Subgroup, SQLite, Backend Health)
+ * Screen 4: Expanded Settings & Themes Screen (Dynamic Color, Light/Dark, Display Toggles, Cache & API)
  */
 @Composable
-fun SettingsScreen(repository: ScheduleRepository) {
+fun SettingsScreen(
+    repository: ScheduleRepository,
+    themeMode: String,
+    onThemeModeChange: (String) -> Unit,
+    dynamicColor: Boolean,
+    onDynamicColorChange: (Boolean) -> Unit
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
 
     var notifyDaily by remember { mutableStateOf(repository.getNotifyDaily()) }
+    var notifyDailyTime by remember { mutableStateOf(repository.getNotifyDailyTime()) }
     var notifyBeforeLesson by remember { mutableStateOf(repository.getNotifyBeforeLesson()) }
-    var activeSubgroup by remember { mutableIntStateOf(repository.getActiveSubgroup()) }
-    var healthResponse by remember { mutableStateOf<HealthResponse?>(null) }
-    var cacheInfo by remember { mutableStateOf(repository.getCacheStatusSummary("STUDENT", "ИВТб-1301-06-00")) }
+    var notifyBeforeMinutes by remember { mutableIntStateOf(repository.getNotifyBeforeMinutes()) }
 
-    LaunchedEffect(Unit) {
-        try {
-            healthResponse = TimeSyncBotApiClient.getHealth()
-        } catch (e: Exception) {
-            e.printStackTrace()
+    var defaultPeriodMode by remember { mutableIntStateOf(repository.getDefaultPeriodMode()) }
+    var showTeachers by remember { mutableStateOf(repository.getShowTeachers()) }
+    var showBuilding by remember { mutableStateOf(repository.getShowBuilding()) }
+    var showWindows by remember { mutableStateOf(repository.getShowWindows()) }
+    var activeSubgroup by remember { mutableIntStateOf(repository.getActiveSubgroup()) }
+
+    var healthResponse by remember { mutableStateOf<HealthResponse?>(null) }
+    var isCheckingHealth by remember { mutableStateOf(false) }
+    var cacheInfo by remember { mutableStateOf(repository.getCacheStatusSummary(if (repository.getIsTeacherMode()) "TEACHER" else "STUDENT", repository.getSelectedQuery())) }
+    var actionMessage by remember { mutableStateOf<String?>(null) }
+
+    fun checkHealth() {
+        scope.launch {
+            isCheckingHealth = true
+            try {
+                healthResponse = TimeSyncBotApiClient.getHealth()
+            } catch (e: Exception) {
+                e.printStackTrace()
+            } finally {
+                isCheckingHealth = false
+            }
         }
     }
 
-    Column(
+    LaunchedEffect(Unit) {
+        checkHealth()
+    }
+
+    LazyColumn(
+        verticalArrangement = Arrangement.spacedBy(12.dp),
         modifier = Modifier
             .fillMaxSize()
             .padding(16.dp)
     ) {
-        Text(
-            text = "⚙️ Настройки и оповещения",
-            style = MaterialTheme.typography.titleLarge,
-            fontWeight = FontWeight.Bold
-        )
-
-        Spacer(modifier = Modifier.height(14.dp))
-
-        // Notification Section
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
+        item {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.Settings,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(26.dp).padding(end = 6.dp)
+                )
                 Text(
-                    text = "🔔 Уведомления (как в Telegram-боте)",
-                    style = MaterialTheme.typography.titleMedium,
+                    text = "Настройки",
+                    style = MaterialTheme.typography.titleLarge,
                     fontWeight = FontWeight.Bold
                 )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Утренний дайджест пар", fontWeight = FontWeight.Medium)
-                        Text("Отправка расписания на день каждое утро в 07:30", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = notifyDaily,
-                        onCheckedChange = {
-                            notifyDaily = it
-                            repository.setNotifyDaily(it)
-                            WorkManagerScheduler.scheduleDailySync(context)
-                        }
-                    )
-                }
-
-                Spacer(modifier = Modifier.height(10.dp))
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text("Оповещение перед парой", fontWeight = FontWeight.Medium)
-                        Text("Напоминание за 15 минут до начала с указанием аудитории", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                    Switch(
-                        checked = notifyBeforeLesson,
-                        onCheckedChange = {
-                            notifyBeforeLesson = it
-                            repository.setNotifyBeforeLesson(it)
-                        }
-                    )
-                }
             }
+            Text(
+                text = "Темы оформления, виджет, уведомления и параметры отображения",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        // Section 1: Themes & Wallpaper Colors
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Palette,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Оформление и тема",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-        // Subgroup Preference Section
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = "🎯 Фильтр подгруппы",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Отображать только выбранную подгруппу в расписании и виджете",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Text(text = "Режим темы:", style = MaterialTheme.typography.labelMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(
+                            Triple("system", "Авто", Icons.Default.BrightnessAuto),
+                            Triple("light", "Светлая", Icons.Default.LightMode),
+                            Triple("dark", "Тёмная", Icons.Default.DarkMode)
+                        ).forEach { (mode, label, icon) ->
+                            FilterChip(
+                                selected = themeMode == mode,
+                                onClick = { onThemeModeChange(mode) },
+                                leadingIcon = {
+                                    Icon(icon, contentDescription = null, modifier = Modifier.size(16.dp))
+                                },
+                                label = { Text(label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
 
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(0 to "Все подгруппы", 1 to "1 подгруппа", 2 to "2 подгруппа").forEach { (idx, label) ->
-                        FilterChip(
-                            selected = activeSubgroup == idx,
-                            onClick = {
-                                activeSubgroup = idx
-                                repository.setActiveSubgroup(idx)
-                            },
-                            label = { Text(label) }
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Цвета из обоев (Material You)", fontWeight = FontWeight.Medium)
+                            Text(
+                                "Адаптировать акцентные цвета приложения под системные обои Android 12+",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = dynamicColor,
+                            onCheckedChange = { onDynamicColorChange(it) }
                         )
                     }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        // Section 2: Schedule Display Preferences
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Tune,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Отображение расписания",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-        // Backend Health Card
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = "🌐 TimeSyncBot API Статус",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                )
-                val health = healthResponse
-                if (health != null) {
-                    Text("• Сервер: ${health.status} (${health.timestamp})", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("• Преподавателей в базе: ${health.teachersCount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text("• Отслеживаемых групп: ${health.trackedGroupsCount}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
-                } else {
-                    Text("Проверка связи с https://katze-fra2.meowww.me/api/v1...", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onPrimaryContainer)
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Text(text = "Период по умолчанию:", style = MaterialTheme.typography.labelMedium)
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        listOf(
+                            0 to ("3 дня" to Icons.Default.Today),
+                            1 to ("Неделя" to Icons.Default.CalendarViewWeek),
+                            2 to ("След. неделя" to Icons.Default.EventRepeat)
+                        ).forEach { (idx, pair) ->
+                            val (label, icon) = pair
+                            FilterChip(
+                                selected = defaultPeriodMode == idx,
+                                onClick = {
+                                    defaultPeriodMode = idx
+                                    repository.setDefaultPeriodMode(idx)
+                                },
+                                leadingIcon = { Icon(icon, null, Modifier.size(16.dp)) },
+                                label = { Text(label) },
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Показывать преподавателей", fontWeight = FontWeight.Medium)
+                            Text("Отображать ФИО преподавателя в строке занятия", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = showTeachers,
+                            onCheckedChange = {
+                                showTeachers = it
+                                repository.setShowTeachers(it)
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Показывать корпуса и аудитории", fontWeight = FontWeight.Medium)
+                            Text("Отображать номер аудитории и корпус занятия", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = showBuilding,
+                            onCheckedChange = {
+                                showBuilding = it
+                                repository.setShowBuilding(it)
+                            }
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Выделять свободные окна", fontWeight = FontWeight.Medium)
+                            Text("Показывать промежутки между парами", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = showWindows,
+                            onCheckedChange = {
+                                showWindows = it
+                                repository.setShowWindows(it)
+                            }
+                        )
+                    }
                 }
             }
         }
 
-        Spacer(modifier = Modifier.height(14.dp))
+        // Section 3: Notifications
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Notifications,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Уведомления и оповещения",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
 
-        // SQLite Cache Info
-        Card(
-            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = "💾 Локальная БД SQLite",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(text = cacheInfo, style = MaterialTheme.typography.bodySmall)
+                    Spacer(modifier = Modifier.height(10.dp))
 
-                Spacer(modifier = Modifier.height(8.dp))
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Утренний дайджест пар", fontWeight = FontWeight.Medium)
+                            Text("Ежедневный список занятий каждое утро", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = notifyDaily,
+                            onCheckedChange = {
+                                notifyDaily = it
+                                repository.setNotifyDaily(it)
+                                WorkManagerScheduler.scheduleDailySync(context)
+                            }
+                        )
+                    }
 
-                Button(
-                    onClick = {
-                        scope.launch {
-                            val today = LocalDate.now()
-                            repository.fetchAndStoreScheduleFor3Days("STUDENT", "ИВТб-1301-06-00", today)
-                            cacheInfo = repository.getCacheStatusSummary("STUDENT", "ИВТб-1301-06-00")
+                    if (notifyDaily) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = "Время отправки:", style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("06:30", "07:00", "07:30", "08:00").forEach { timeStr ->
+                                FilterChip(
+                                    selected = notifyDailyTime == timeStr,
+                                    onClick = {
+                                        notifyDailyTime = timeStr
+                                        repository.setNotifyDailyTime(timeStr)
+                                    },
+                                    label = { Text(timeStr) }
+                                )
+                            }
                         }
                     }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Оповещение перед парой", fontWeight = FontWeight.Medium)
+                            Text("Напоминание с номером аудитории до начала", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Switch(
+                            checked = notifyBeforeLesson,
+                            onCheckedChange = {
+                                notifyBeforeLesson = it
+                                repository.setNotifyBeforeLesson(it)
+                            }
+                        )
+                    }
+
+                    if (notifyBeforeLesson) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(text = "За сколько минут предупреждать:", style = MaterialTheme.typography.labelSmall)
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf(10, 15, 20, 30).forEach { mins ->
+                                FilterChip(
+                                    selected = notifyBeforeMinutes == mins,
+                                    onClick = {
+                                        notifyBeforeMinutes = mins
+                                        repository.setNotifyBeforeMinutes(mins)
+                                    },
+                                    label = { Text("$mins мин") }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 4: Widget & Local Storage
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Storage,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Виджет и кэш SQLite",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(text = cacheInfo, style = MaterialTheme.typography.bodySmall)
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(
+                            onClick = {
+                                scope.launch {
+                                    val screen = if (repository.getIsTeacherMode()) "TEACHER" else "STUDENT"
+                                    val target = repository.getSelectedQuery()
+                                    repository.fetchAndStoreScheduleFor3Days(screen, target)
+                                    M3GlanceWidget.syncWidgetData(context, target, repository.getIsTeacherMode())
+                                    cacheInfo = repository.getCacheStatusSummary(screen, target)
+                                    actionMessage = "Виджет и локальный кэш синхронизированы"
+                                }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Sync, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Обновить виджет")
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                repository.clearScheduleCache()
+                                val screen = if (repository.getIsTeacherMode()) "TEACHER" else "STUDENT"
+                                cacheInfo = repository.getCacheStatusSummary(screen, repository.getSelectedQuery())
+                                actionMessage = "Кэш SQLite очищен"
+                            },
+                            modifier = Modifier.weight(1f),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error)
+                        ) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Очистить кэш")
+                        }
+                    }
+
+                    if (actionMessage != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp).padding(end = 4.dp)
+                            )
+                            Text(
+                                text = actionMessage ?: "",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Section 5: API Server Connection
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = if (healthResponse?.status == "ok") Icons.Default.CloudDone else Icons.Default.CloudQueue,
+                            contentDescription = null,
+                            tint = if (healthResponse?.status == "ok") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Сервер TimeSync API",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        IconButton(onClick = { checkHealth() }, modifier = Modifier.size(24.dp)) {
+                            if (isCheckingHealth) {
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                            } else {
+                                Icon(Icons.Default.Refresh, contentDescription = "Проверить статус", modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    val health = healthResponse
+                    if (health != null) {
+                        Text("• Статус сервера: ${health.status}", style = MaterialTheme.typography.bodySmall)
+                        Text("• База данных: ${if (health.databaseConnected) "подключена" else "ошибка"}", style = MaterialTheme.typography.bodySmall)
+                        Text("• Отслеживаемых групп: ${health.trackedGroupsCount}", style = MaterialTheme.typography.bodySmall)
+                        Text("• Хост: katze-fra2.meowww.me", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    } else {
+                        Text("Подключение к https://katze-fra2.meowww.me/api/v1...", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
+
+        // Section 6: About
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(14.dp)
                 ) {
-                    Text("Пересинхронизировать SQLite")
+                    Icon(
+                        imageVector = Icons.Default.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp).padding(end = 8.dp)
+                    )
+                    Column {
+                        Text(
+                            text = "TimeSync Companion v1.0.0",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "Material 3 • Jetpack Glance • SQLite Offline Sync",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
         }

@@ -425,4 +425,88 @@ class ScheduleRepository(private val context: Context) {
     fun setNotifyBeforeMinutes(minutes: Int) {
         dbHelper.setSetting("notify_before_minutes", minutes.toString())
     }
+
+    fun getNotifyDailyTime(): String {
+        return dbHelper.getSetting("notify_daily_time", "07:30")
+    }
+
+    fun setNotifyDailyTime(time: String) {
+        dbHelper.setSetting("notify_daily_time", time)
+    }
+
+    // ================= Persistence for Selection =================
+
+    fun getSelectedQuery(): String {
+        return dbHelper.getSetting("selected_query", "ИВТб-1301-06-00")
+    }
+
+    fun setSelectedQuery(query: String) {
+        if (query.isNotBlank()) {
+            dbHelper.setSetting("selected_query", query.trim())
+        }
+    }
+
+    fun getIsTeacherMode(): Boolean {
+        return dbHelper.getSetting("is_teacher_mode", "false").toBoolean()
+    }
+
+    fun setIsTeacherMode(isTeacher: Boolean) {
+        dbHelper.setSetting("is_teacher_mode", isTeacher.toString())
+    }
+
+    // ================= Theme Settings =================
+
+    fun getThemeMode(): String {
+        return dbHelper.getSetting("theme_mode", "system") // "system", "light", "dark"
+    }
+
+    fun setThemeMode(mode: String) {
+        dbHelper.setSetting("theme_mode", mode)
+    }
+
+    fun getDynamicColor(): Boolean {
+        return dbHelper.getSetting("dynamic_color", "true").toBoolean()
+    }
+
+    fun setDynamicColor(enabled: Boolean) {
+        dbHelper.setSetting("dynamic_color", enabled.toString())
+    }
+
+    // ================= Display Preferences =================
+
+    fun getShowTeachers(): Boolean {
+        return dbHelper.getSetting("show_teachers", "true").toBoolean()
+    }
+
+    fun setShowTeachers(enabled: Boolean) {
+        dbHelper.setSetting("show_teachers", enabled.toString())
+    }
+
+    fun getShowBuilding(): Boolean {
+        return dbHelper.getSetting("show_building", "true").toBoolean()
+    }
+
+    fun setShowBuilding(enabled: Boolean) {
+        dbHelper.setSetting("show_building", enabled.toString())
+    }
+
+    fun getShowWindows(): Boolean {
+        return dbHelper.getSetting("show_windows", "true").toBoolean()
+    }
+
+    fun setShowWindows(enabled: Boolean) {
+        dbHelper.setSetting("show_windows", enabled.toString())
+    }
+
+    fun getDefaultPeriodMode(): Int {
+        return dbHelper.getSetting("default_period_mode", "0").toIntOrNull() ?: 0
+    }
+
+    fun setDefaultPeriodMode(mode: Int) {
+        dbHelper.setSetting("default_period_mode", mode.toString())
+    }
+
+    fun clearScheduleCache() {
+        dbHelper.clearAllScheduleCache()
+    }
 }

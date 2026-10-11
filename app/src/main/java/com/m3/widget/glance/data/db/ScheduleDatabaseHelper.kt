@@ -291,6 +291,21 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         }
     }
 
+    /**
+     * Clear all cached schedule days and individual lessons.
+     */
+    fun clearAllScheduleCache() {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_CACHED_DAYS, null, null)
+            db.delete(TABLE_CACHED_LESSONS, null, null)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getLastUpdatedTimestamp(screen: String, targetName: String): Long? {
         val db = readableDatabase
         val cursor = db.query(
