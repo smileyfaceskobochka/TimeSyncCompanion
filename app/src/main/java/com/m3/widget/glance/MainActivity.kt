@@ -123,9 +123,18 @@ import androidx.core.content.ContextCompat
 import com.m3.widget.glance.notification.LessonAlarmScheduler
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.RestartAlt
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.rememberDatePickerState
+import androidx.compose.material3.TextButton
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
 
@@ -1390,7 +1399,7 @@ fun OccupancyScreen() {
 /**
  * Screen 3: Meetings & Common Free Windows Finder
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun MeetingsScreen(repository: ScheduleRepository? = null) {
     val scope = rememberCoroutineScope()
@@ -1402,8 +1411,38 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
     var isSearching1 by remember { mutableStateOf(false) }
     var isSearching2 by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(false) }
+    var selectedDate by remember { mutableStateOf(LocalDate.now()) }
+    var showDatePickerDialog by remember { mutableStateOf(false) }
     var freeSlots by remember { mutableStateOf<List<com.m3.widget.glance.data.FreeSlotDTO>>(emptyList()) }
-    var statusText by remember { mutableStateOf("Введите две группы для сравнения расписания") }
+    var statusText by remember { mutableStateOf("Выберите группы и дату для поиска общих свободных окон") }
+
+    if (showDatePickerDialog) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneOffset.UTC).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePickerDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        datePickerState.selectedDateMillis?.let { millis ->
+                            selectedDate = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate()
+                        }
+                        showDatePickerDialog = false
+                    }
+                ) {
+                    Text("Выбрать")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePickerDialog = false }) {
+                    Text("Отмена")
+                }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
 
     LaunchedEffect(group1) {
         val q = group1.trim()
@@ -1547,6 +1586,91 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
             }
         }
 
+        Spacer(modifier = Modifier.height(10.dp))
+
+        // Date selection
+        val today = LocalDate.now()
+        val tomorrow = today.plusDays(1)
+        val dayAfterTomorrow = today.plusDays(2)
+
+        Text(
+            text = "Дата для поиска:",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            FilterChip(
+                selected = selectedDate == today,
+                onClick = { selectedDate = today },
+                leadingIcon = {
+                    if (selectedDate == today) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                    } else {
+                        Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(14.dp))
+                    }
+                },
+                label = { Text("Сегодня") }
+            )
+
+            FilterChip(
+                selected = selectedDate == tomorrow,
+                onClick = { selectedDate = tomorrow },
+                leadingIcon = {
+                    if (selectedDate == tomorrow) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                    }
+                },
+                label = { Text("Завтра") }
+            )
+
+            FilterChip(
+                selected = selectedDate == dayAfterTomorrow,
+                onClick = { selectedDate = dayAfterTomorrow },
+                leadingIcon = {
+                    if (selectedDate == dayAfterTomorrow) {
+                        Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(14.dp))
+                    }
+                },
+                label = { Text("Послезавтра") }
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        OutlinedCard(
+            onClick = { showDatePickerDialog = true },
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp).padding(end = 8.dp)
+                )
+                val formattedSelected = formatRussianDayHeader(selectedDate.format(DateTimeFormatter.ISO_DATE))
+                Text(
+                    text = "Выбранная дата: $formattedSelected",
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold
+                )
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "Календарь",
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
+        }
+
         Spacer(modifier = Modifier.height(14.dp))
 
         Button(
@@ -1559,16 +1683,17 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
                         val canonical2 = repository?.resolveCanonicalTarget("STUDENT", group2.trim()) ?: group2.trim()
                         group1 = canonical1
                         group2 = canonical2
-                        val todayStr = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
+                        val targetDateStr = selectedDate.format(DateTimeFormatter.ISO_DATE)
                         val resp = TimeSyncBotApiClient.getCommonFreeSlots(
                             groups = listOf(canonical1, canonical2),
-                            date = todayStr
+                            date = targetDateStr
                         )
                         freeSlots = resp.freePairs
+                        val dayHeader = formatRussianDayHeader(targetDateStr)
                         statusText = if (resp.hasCommonSlots) {
-                            "Найдено ${resp.freePairs.size} общих свободных пар"
+                            "Найдено ${resp.freePairs.size} общих свободных пар на $dayHeader"
                         } else {
-                            "Общих свободных окон на сегодня не найдено."
+                            "Общих свободных окон на $dayHeader не найдено."
                         }
                     } catch (e: Exception) {
                         statusText = "Ошибка: ${e.localizedMessage}"
@@ -1601,7 +1726,8 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
 
         if (freeSlots.isNotEmpty()) {
             Spacer(modifier = Modifier.height(14.dp))
-            Text(text = "Общие свободные пары на сегодня:", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+            val resultDayHeader = formatRussianDayHeader(selectedDate.format(DateTimeFormatter.ISO_DATE))
+            Text(text = "Общие свободные пары на $resultDayHeader:", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
             Spacer(modifier = Modifier.height(8.dp))
 
             LazyColumn(verticalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1665,16 +1791,29 @@ fun SettingsScreen(
 
     var healthResponse by remember { mutableStateOf<HealthResponse?>(null) }
     var isCheckingHealth by remember { mutableStateOf(false) }
+    var apiHostInput by remember { mutableStateOf(repository.getApiBaseUrl()) }
+    var hostStatusMessage by remember { mutableStateOf<String?>(null) }
+    var hostStatusIsError by remember { mutableStateOf(false) }
     var cacheInfo by remember { mutableStateOf(repository.getCacheStatusSummary(if (repository.getIsTeacherMode()) "TEACHER" else "STUDENT", repository.getSelectedQuery())) }
     var actionMessage by remember { mutableStateOf<String?>(null) }
 
-    fun checkHealth() {
+    fun checkHealth(targetUrl: String = repository.getApiBaseUrl()) {
         scope.launch {
             isCheckingHealth = true
+            hostStatusMessage = null
             try {
-                healthResponse = TimeSyncBotApiClient.getHealth()
+                var clean = targetUrl.trim().trimEnd('/')
+                if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+                    clean = "https://$clean"
+                }
+                val resp = TimeSyncBotApiClient.getHealth(clean)
+                healthResponse = resp
+                hostStatusIsError = false
+                hostStatusMessage = "Подключение успешно (HTTP 200, статус: ${resp.status})"
             } catch (e: Exception) {
-                e.printStackTrace()
+                healthResponse = null
+                hostStatusIsError = true
+                hostStatusMessage = "Ошибка подключения: ${e.localizedMessage ?: "сервер недоступен"}"
             } finally {
                 isCheckingHealth = false
             }
@@ -1700,7 +1839,7 @@ fun SettingsScreen(
     }
 
     LaunchedEffect(Unit) {
-        checkHealth()
+        checkHealth(repository.getApiBaseUrl())
     }
 
     LazyColumn(
@@ -2530,42 +2669,181 @@ fun SettingsScreen(
             }
         }
 
-        // Section 5: API Server Connection
+        // Section 5: API Server Connection & Self-Hosting
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(
-                            imageVector = if (healthResponse?.status == "ok") Icons.Default.CloudDone else Icons.Default.CloudQueue,
+                            imageVector = Icons.Default.Dns,
                             contentDescription = null,
-                            tint = if (healthResponse?.status == "ok") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error,
+                            tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.padding(end = 8.dp)
                         )
                         Text(
-                            text = "Сервер TimeSync API",
+                            text = "Сервер TimeSync API (Self-Hosting)",
                             style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold
                         )
-                        Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = { checkHealth() }, modifier = Modifier.size(24.dp)) {
-                            if (isCheckingHealth) {
-                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                            } else {
-                                Icon(Icons.Default.Refresh, contentDescription = "Проверить статус", modifier = Modifier.size(18.dp))
+                    }
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    // Prominent Warning Box
+                    Card(
+                        colors = CardDefaults.cardColors(
+                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f)
+                        ),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.6f)),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(12.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Warning,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.error,
+                                modifier = Modifier.size(24.dp).padding(end = 8.dp)
+                            )
+                            Column {
+                                Text(
+                                    text = "Изменяйте этот параметр только если понимаете, что делаете!",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onErrorContainer
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = "Неверный адрес или недоступный сервер приведёт к потере синхронизации расписания, сбоям виджета и уведомлений.\n(Change this only if you know what you're doing)",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onErrorContainer.copy(alpha = 0.9f)
+                                )
                             }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    OutlinedTextField(
+                        value = apiHostInput,
+                        onValueChange = {
+                            apiHostInput = it
+                            hostStatusMessage = null
+                        },
+                        label = { Text("URL-адрес API") },
+                        placeholder = { Text(TimeSyncBotApiClient.DEFAULT_BASE_URL) },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (healthResponse?.status == "ok") Icons.Default.CloudDone else Icons.Default.CloudQueue,
+                                contentDescription = null,
+                                tint = if (healthResponse?.status == "ok") MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        },
+                        trailingIcon = {
+                            if (isCheckingHealth) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true
+                    )
+
+                    Spacer(modifier = Modifier.height(6.dp))
+
+                    Text(
+                        text = "Текущий адрес: ${repository.getApiBaseUrl()}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = { checkHealth(apiHostInput.trim()) },
+                            enabled = !isCheckingHealth && apiHostInput.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Проверить")
+                        }
+
+                        Button(
+                            onClick = {
+                                var clean = apiHostInput.trim().trimEnd('/')
+                                if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
+                                    clean = "https://$clean"
+                                }
+                                repository.setApiBaseUrl(clean)
+                                apiHostInput = repository.getApiBaseUrl()
+                                hostStatusIsError = false
+                                hostStatusMessage = "Адрес API успешно сохранён: $clean"
+                                checkHealth(clean)
+                            },
+                            enabled = !isCheckingHealth && apiHostInput.isNotBlank(),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Сохранить")
                         }
                     }
 
                     Spacer(modifier = Modifier.height(6.dp))
 
+                    OutlinedButton(
+                        onClick = {
+                            repository.resetApiBaseUrl()
+                            apiHostInput = repository.getApiBaseUrl()
+                            hostStatusIsError = false
+                            hostStatusMessage = "Сброшено на сервер по умолчанию"
+                            checkHealth(apiHostInput)
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.secondary)
+                    ) {
+                        Icon(Icons.Default.RestartAlt, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("Сбросить по умолчанию")
+                    }
+
+                    if (hostStatusMessage != null) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = if (hostStatusIsError) Icons.Default.ErrorOutline else Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = if (hostStatusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(16.dp).padding(end = 4.dp)
+                            )
+                            Text(
+                                text = hostStatusMessage ?: "",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = if (hostStatusIsError) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
+                            )
+                        }
+                    }
+
                     val health = healthResponse
                     if (health != null) {
-                        Text("• Статус сервера: ${health.status}", style = MaterialTheme.typography.bodySmall)
-                        Text("• База данных: ${if (health.databaseConnected) "подключена" else "ошибка"}", style = MaterialTheme.typography.bodySmall)
-                        Text("• Отслеживаемых групп: ${health.trackedGroupsCount}", style = MaterialTheme.typography.bodySmall)
-                        Text("• Хост: katze-fra2.meowww.me", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    } else {
-                        Text("Подключение к https://katze-fra2.meowww.me/api/v1...", style = MaterialTheme.typography.bodySmall)
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(10.dp)) {
+                                Text("• Статус сервера: ${health.status}", style = MaterialTheme.typography.bodySmall)
+                                Text("• База данных: ${if (health.databaseConnected) "подключена" else "ошибка"}", style = MaterialTheme.typography.bodySmall)
+                                Text("• Отслеживаемых групп: ${health.trackedGroupsCount}", style = MaterialTheme.typography.bodySmall)
+                                Text("• Преподавателей: ${health.teachersCount}", style = MaterialTheme.typography.bodySmall)
+                            }
+                        }
                     }
                 }
             }

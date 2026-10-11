@@ -19,6 +19,10 @@ class ScheduleRepository(private val context: Context) {
     private val dbHelper = ScheduleDatabaseHelper.getInstance(context)
     private val json = Json { ignoreUnknownKeys = true }
 
+    init {
+        TimeSyncBotApiClient.setBaseUrl(getApiBaseUrl())
+    }
+
     /**
      * Get grouped lessons from SQLite for a specific screen, target, and date.
      * Returns null if the date is not cached in SQLite.
@@ -591,5 +595,23 @@ class ScheduleRepository(private val context: Context) {
 
     fun clearScheduleCache() {
         dbHelper.clearAllScheduleCache()
+    }
+
+    // ================= API Host Settings =================
+
+    fun getApiBaseUrl(): String {
+        return dbHelper.getSetting("api_base_url", TimeSyncBotApiClient.DEFAULT_BASE_URL)
+    }
+
+    fun setApiBaseUrl(url: String) {
+        val clean = url.trim().trimEnd('/')
+        if (clean.isNotBlank()) {
+            dbHelper.setSetting("api_base_url", clean)
+            TimeSyncBotApiClient.setBaseUrl(clean)
+        }
+    }
+
+    fun resetApiBaseUrl() {
+        setApiBaseUrl(TimeSyncBotApiClient.DEFAULT_BASE_URL)
     }
 }

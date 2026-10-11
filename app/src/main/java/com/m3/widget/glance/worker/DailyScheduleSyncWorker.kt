@@ -42,7 +42,7 @@ class DailyScheduleSyncWorker(
 
             // Always ensure default targets are tracked
             groupsToSync.add(repository.getDefaultGroup())
-            teachersToSync.add("Долженкова М.Л.")
+            teachersToSync.add(repository.getDefaultTeacher())
 
             // Inspect all placed widgets to fetch what the user actually has configured
             for (glanceId in glanceIds) {
