@@ -106,7 +106,7 @@ data class GroupedLessonItem(
     val subject: String,
     val classType: String?,
     val location: String?,
-    val secondaryInfo: String?,
+    val secondaryInfo: String? = null,
     val count: Int,
     val details: List<SubgroupDetail> = emptyList()
 )

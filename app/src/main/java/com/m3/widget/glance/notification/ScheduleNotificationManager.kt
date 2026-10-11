@@ -143,4 +143,36 @@ object ScheduleNotificationManager {
             e.printStackTrace()
         }
     }
+
+    /**
+     * Post immediate test notification to verify system notification permissions and channel setup.
+     */
+    fun showTestNotification(context: Context) {
+        initChannels(context)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            999,
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_LESSONS)
+            .setSmallIcon(R.drawable.ic_school)
+            .setContentTitle("🔔 TimeSync: Тестовое оповещение")
+            .setContentText("Уведомления работают штатно! Вы будете получать напоминания перед парами.")
+            .setStyle(NotificationCompat.BigTextStyle().bigText("Уведомления успешно подключены! Приложение TimeSync Companion будет заблаговременно сообщать о начале занятий и номерах аудиторий."))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+
+        try {
+            NotificationManagerCompat.from(context).notify(9999, builder.build())
+        } catch (e: SecurityException) {
+            e.printStackTrace()
+        }
+    }
 }

@@ -110,11 +110,24 @@ import com.m3.widget.glance.notification.ScheduleNotificationManager
 import com.m3.widget.glance.ui.theme.TimeSyncTheme
 import com.m3.widget.glance.widget.M3GlanceWidget
 import com.m3.widget.glance.worker.WorkManagerScheduler
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.core.content.ContextCompat
+import com.m3.widget.glance.notification.LessonAlarmScheduler
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
+import java.time.LocalTime
 import java.time.format.DateTimeFormatter
+import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -209,9 +222,221 @@ fun TimeSyncCompanionApp() {
     }
 }
 
+data class CurrentLessonStatus(
+    val isOngoing: Boolean = false,
+    val isBreak: Boolean = false,
+    val isAllFinished: Boolean = false,
+    val isNoLessons: Boolean = false,
+    val activeLesson: GroupedLessonItem? = null,
+    val nextLesson: GroupedLessonItem? = null,
+    val minutesLeft: Long = 0,
+    val minutesUntilNext: Long = 0,
+    val progressPercent: Float = 0f
+)
+
+fun calculateCurrentLessonStatus(lessons: List<GroupedLessonItem>): CurrentLessonStatus {
+    if (lessons.isEmpty()) return CurrentLessonStatus(isNoLessons = true)
+
+    val now = LocalTime.now()
+
+    fun parseStartAndEnd(lesson: GroupedLessonItem): Pair<LocalTime, LocalTime>? {
+        val parts = lesson.time.split("-", "—")
+        if (parts.size == 2) {
+            val s = parts[0].trim().split(":")
+            val e = parts[1].trim().split(":")
+            if (s.size == 2 && e.size == 2) {
+                val sh = s[0].toIntOrNull()
+                val sm = s[1].toIntOrNull()
+                val eh = e[0].toIntOrNull()
+                val em = e[1].toIntOrNull()
+                if (sh != null && sm != null && eh != null && em != null) {
+                    return LocalTime.of(sh, sm) to LocalTime.of(eh, em)
+                }
+            }
+        }
+        val pairNum = lesson.pairNumber ?: 1
+        return when (pairNum) {
+            1 -> LocalTime.of(8, 20) to LocalTime.of(9, 50)
+            2 -> LocalTime.of(10, 5) to LocalTime.of(11, 35)
+            3 -> LocalTime.of(11, 45) to LocalTime.of(13, 15)
+            4 -> LocalTime.of(14, 0) to LocalTime.of(15, 30)
+            5 -> LocalTime.of(15, 45) to LocalTime.of(17, 15)
+            6 -> LocalTime.of(17, 20) to LocalTime.of(18, 50)
+            7 -> LocalTime.of(18, 55) to LocalTime.of(20, 25)
+            8 -> LocalTime.of(20, 30) to LocalTime.of(22, 0)
+            else -> null
+        }
+    }
+
+    val timedLessons = lessons.mapNotNull { l ->
+        val pairTimes = parseStartAndEnd(l)
+        if (pairTimes != null) Triple(l, pairTimes.first, pairTimes.second) else null
+    }.sortedBy { it.second }
+
+    if (timedLessons.isEmpty()) return CurrentLessonStatus(isNoLessons = true)
+
+    for ((lesson, start, end) in timedLessons) {
+        if (!now.isBefore(start) && now.isBefore(end)) {
+            val totalMins = ChronoUnit.MINUTES.between(start, end).coerceAtLeast(1)
+            val passedMins = ChronoUnit.MINUTES.between(start, now).coerceAtLeast(0)
+            val leftMins = ChronoUnit.MINUTES.between(now, end).coerceAtLeast(0)
+            val prog = (passedMins.toFloat() / totalMins.toFloat()).coerceIn(0f, 1f)
+            return CurrentLessonStatus(
+                isOngoing = true,
+                activeLesson = lesson,
+                minutesLeft = leftMins,
+                progressPercent = prog
+            )
+        }
+    }
+
+    val nextItem = timedLessons.firstOrNull { (_, start, _) -> now.isBefore(start) }
+    if (nextItem != null) {
+        val (lesson, start, _) = nextItem
+        val untilMins = ChronoUnit.MINUTES.between(now, start).coerceAtLeast(0)
+        return CurrentLessonStatus(
+            isBreak = true,
+            nextLesson = lesson,
+            minutesUntilNext = untilMins
+        )
+    }
+
+    return CurrentLessonStatus(isAllFinished = true)
+}
+
+@Composable
+fun HeroStatusCard(status: CurrentLessonStatus) {
+    if (status.isNoLessons) return
+
+    ElevatedCard(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(14.dp),
+        colors = CardDefaults.elevatedCardColors(
+            containerColor = when {
+                status.isOngoing -> MaterialTheme.colorScheme.primaryContainer
+                status.isBreak -> MaterialTheme.colorScheme.secondaryContainer
+                else -> MaterialTheme.colorScheme.surfaceVariant
+            }
+        )
+    ) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            when {
+                status.isOngoing && status.activeLesson != null -> {
+                    val lesson = status.activeLesson
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Alarm,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp).padding(end = 4.dp)
+                        )
+                        Text(
+                            text = "СЕЙЧАС ИДЁТ: ${lesson.pairNumber ?: 1} ПАРА",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "Осталось ${status.minutesLeft} мин",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = lesson.subject,
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    val locInfo = listOfNotNull(
+                        lesson.location?.let { "ауд. $it" },
+                        lesson.classType,
+                        lesson.secondaryInfo
+                    ).joinToString(" • ")
+                    if (locInfo.isNotBlank()) {
+                        Text(
+                            text = locInfo,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(8.dp))
+                    LinearProgressIndicator(
+                        progress = { status.progressPercent },
+                        modifier = Modifier.fillMaxWidth().height(6.dp),
+                        trackColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.5f)
+                    )
+                }
+                status.isBreak && status.nextLesson != null -> {
+                    val lesson = status.nextLesson
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.HourglassEmpty,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(16.dp).padding(end = 4.dp)
+                        )
+                        Text(
+                            text = "ПЕРЕРЫВ",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                        Spacer(modifier = Modifier.weight(1f))
+                        Text(
+                            text = "До пары ${status.minutesUntilNext} мин",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "Следующая: ${lesson.pairNumber ?: 1} пара • ${lesson.subject}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    val meta = listOfNotNull(
+                        lesson.time.split("-", "—").firstOrNull()?.trim()?.let { "Начало в $it" },
+                        lesson.location?.let { "ауд. $it" }
+                    ).joinToString(" • ")
+                    Text(
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                status.isAllFinished -> {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.CheckCircle,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp).padding(end = 6.dp)
+                        )
+                        Text(
+                            text = "Все пары на сегодня завершились 🎉",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Text(
+                        text = "Отдыхайте или готовьтесь к завтрашнему дню!",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+    }
+}
+
 /**
  * Main Schedule Screen with 3-Day, Week, and Next-Week navigation, Favorites, Subgroups, and Collapsible Cards.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ScheduleScreen(
     repository: ScheduleRepository,
@@ -281,6 +506,15 @@ fun ScheduleScreen(
                     val res = repository.fetchWeekSchedule(screen, target, isNext)
                     scheduleMap = res.getOrDefault(emptyMap())
                 }
+
+                // Schedule pre-lesson alarms for today if enabled
+                val todayStr = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
+                val todayRaw = scheduleMap[todayStr] ?: emptyList()
+                val todayFiltered = repository.filterLessonsBySubgroup(todayRaw, selectedSubgroup)
+                if (todayFiltered.isNotEmpty() && !isTeacher) {
+                    LessonAlarmScheduler.scheduleAlertsForToday(context, todayFiltered, repository)
+                }
+
                 statusMessage = "Обновлено из базы SQLite"
                 isStatusError = false
             } catch (e: Exception) {
@@ -316,11 +550,31 @@ fun ScheduleScreen(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp)
+    val todayDateStr = remember { LocalDate.now().format(DateTimeFormatter.ISO_DATE) }
+    val rawTodayLessons = scheduleMap[todayDateStr] ?: emptyList()
+    val todayFilteredLessons = remember(rawTodayLessons, selectedSubgroup) {
+        repository.filterLessonsBySubgroup(rawTodayLessons, selectedSubgroup)
+    }
+    val currentLessonStatus = remember(todayFilteredLessons) {
+        calculateCurrentLessonStatus(todayFilteredLessons)
+    }
+
+    PullToRefreshBox(
+        isRefreshing = isLoading,
+        onRefresh = {
+            loadScheduleFromLocalOrApi(forceFetch = true)
+            scope.launch {
+                M3GlanceWidget.syncWidgetData(context, targetQuery.trim(), isTeacher)
+                WorkManagerScheduler.scheduleDailySync(context)
+            }
+        },
+        modifier = Modifier.fillMaxSize()
     ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp, vertical = 10.dp)
+        ) {
         // Top App Bar
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -583,6 +837,11 @@ fun ScheduleScreen(
 
             Spacer(modifier = Modifier.height(8.dp))
 
+            if (selectedDayOffset == 0 && todayFilteredLessons.isNotEmpty()) {
+                HeroStatusCard(status = currentLessonStatus)
+                Spacer(modifier = Modifier.height(8.dp))
+            }
+
             val targetDate = LocalDate.now().plusDays(selectedDayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val rawLessons = scheduleMap[targetDate] ?: emptyList()
             val lessons = repository.filterLessonsBySubgroup(rawLessons, selectedSubgroup)
@@ -591,6 +850,8 @@ fun ScheduleScreen(
                 dateStr = targetDate,
                 lessons = lessons,
                 expandedLessonSet = expandedLessonSet,
+                activeLessonId = if (targetDate == todayDateStr && currentLessonStatus.isOngoing) currentLessonStatus.activeLesson?.id else null,
+                minutesLeft = currentLessonStatus.minutesLeft,
                 onToggleExpand = { id ->
                     expandedLessonSet = if (expandedLessonSet.contains(id)) expandedLessonSet - id else expandedLessonSet + id
                 }
@@ -672,6 +933,8 @@ fun ScheduleScreen(
                                                 LessonItemRowView(
                                                     item = item,
                                                     isExpanded = expandedLessonSet.contains(item.id),
+                                                    isOngoing = (dateStr == todayDateStr && item.id == currentLessonStatus.activeLesson?.id),
+                                                    minutesLeft = currentLessonStatus.minutesLeft,
                                                     onToggleExpand = { id ->
                                                         expandedLessonSet = if (expandedLessonSet.contains(id)) expandedLessonSet - id else expandedLessonSet + id
                                                     }
@@ -688,6 +951,7 @@ fun ScheduleScreen(
             }
         }
     }
+    }
 }
 
 @Composable
@@ -695,6 +959,8 @@ fun DayScheduleList(
     dateStr: String,
     lessons: List<GroupedLessonItem>,
     expandedLessonSet: Set<String>,
+    activeLessonId: String? = null,
+    minutesLeft: Long = 0,
     onToggleExpand: (String) -> Unit
 ) {
     if (lessons.isEmpty()) {
@@ -726,6 +992,8 @@ fun DayScheduleList(
                 LessonItemRowView(
                     item = item,
                     isExpanded = expandedLessonSet.contains(item.id),
+                    isOngoing = (item.id == activeLessonId),
+                    minutesLeft = minutesLeft,
                     onToggleExpand = onToggleExpand
                 )
             }
@@ -737,6 +1005,8 @@ fun DayScheduleList(
 fun LessonItemRowView(
     item: GroupedLessonItem,
     isExpanded: Boolean,
+    isOngoing: Boolean = false,
+    minutesLeft: Long = 0,
     onToggleExpand: (String) -> Unit
 ) {
     val isMultiEntry = item.count > 1 || item.details.size > 1
@@ -747,9 +1017,40 @@ fun LessonItemRowView(
                 if (isMultiEntry) Modifier.clickable { onToggleExpand(item.id) }
                 else Modifier
             ),
-        shape = RoundedCornerShape(12.dp)
+        shape = RoundedCornerShape(12.dp),
+        colors = if (isOngoing) {
+            CardDefaults.outlinedCardColors(
+                containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f)
+            )
+        } else {
+            CardDefaults.outlinedCardColors()
+        },
+        border = if (isOngoing) {
+            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+        } else {
+            CardDefaults.outlinedCardBorder()
+        }
     ) {
         Column(modifier = Modifier.padding(12.dp)) {
+            if (isOngoing) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(bottom = 6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Alarm,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp).padding(end = 4.dp)
+                    )
+                    Text(
+                        text = "Идёт сейчас • осталось $minutesLeft мин",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 // Pair badge
                 Card(
@@ -853,6 +1154,20 @@ fun LessonItemRowView(
     }
 }
 
+fun calculateSmartCurrentPair(): Int {
+    val now = LocalTime.now()
+    return when {
+        now.isBefore(LocalTime.of(10, 0)) -> 1
+        now.isBefore(LocalTime.of(11, 40)) -> 2
+        now.isBefore(LocalTime.of(13, 45)) -> 3
+        now.isBefore(LocalTime.of(15, 40)) -> 4
+        now.isBefore(LocalTime.of(17, 20)) -> 5
+        now.isBefore(LocalTime.of(18, 55)) -> 6
+        now.isBefore(LocalTime.of(20, 30)) -> 7
+        else -> 1
+    }
+}
+
 /**
  * Screen 2: Classroom Occupancy / Free Classrooms
  */
@@ -862,7 +1177,7 @@ fun OccupancyScreen() {
     val scope = rememberCoroutineScope()
     var buildings by remember { mutableStateOf<List<String>>(emptyList()) }
     var selectedBuilding by remember { mutableStateOf("1") }
-    var selectedPair by remember { mutableIntStateOf(2) }
+    var selectedPair by remember { mutableIntStateOf(calculateSmartCurrentPair()) }
     var selectedDayOffset by remember { mutableIntStateOf(0) } // 0 = Сегодня, 1 = Завтра
     var isLoading by remember { mutableStateOf(false) }
     var freeRoomsResponse by remember { mutableStateOf<FreeRoomsResponse?>(null) }
@@ -927,17 +1242,35 @@ fun OccupancyScreen() {
         Spacer(modifier = Modifier.height(12.dp))
 
         // Date selector [ Сегодня | Завтра ]
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
             FilterChip(
                 selected = selectedDayOffset == 0,
-                onClick = { selectedDayOffset = 0 },
+                onClick = {
+                    selectedDayOffset = 0
+                    selectedPair = calculateSmartCurrentPair()
+                },
                 label = { Text("Сегодня") }
             )
             FilterChip(
                 selected = selectedDayOffset == 1,
-                onClick = { selectedDayOffset = 1 },
+                onClick = {
+                    selectedDayOffset = 1
+                    selectedPair = 1
+                },
                 label = { Text("Завтра") }
             )
+            if (selectedDayOffset == 0) {
+                Spacer(modifier = Modifier.weight(1f))
+                Text(
+                    text = "Текущая пара: ${calculateSmartCurrentPair()}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    fontWeight = FontWeight.Bold
+                )
+            }
         }
 
         Spacer(modifier = Modifier.height(10.dp))
@@ -1231,6 +1564,24 @@ fun SettingsScreen(
                 e.printStackTrace()
             } finally {
                 isCheckingHealth = false
+            }
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { isGranted ->
+        if (isGranted) {
+            actionMessage = "Разрешение на уведомления предоставлено"
+        } else {
+            actionMessage = "Уведомления отключены в настройках системы"
+        }
+    }
+
+    fun requestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                permissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
             }
         }
     }
@@ -1689,6 +2040,9 @@ fun SettingsScreen(
                             onCheckedChange = {
                                 notifyDaily = it
                                 repository.setNotifyDaily(it)
+                                if (it) {
+                                    requestNotificationPermission()
+                                }
                                 WorkManagerScheduler.scheduleDailySync(context)
                             }
                         )
@@ -1726,6 +2080,20 @@ fun SettingsScreen(
                             onCheckedChange = {
                                 notifyBeforeLesson = it
                                 repository.setNotifyBeforeLesson(it)
+                                if (it) {
+                                    requestNotificationPermission()
+                                    scope.launch {
+                                        val todayStr = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
+                                        val curGroup = repository.getDefaultGroup()
+                                        val todayLessons = repository.getGroupedLessons("STUDENT", curGroup, todayStr) ?: emptyList()
+                                        val filtered = repository.filterLessonsBySubgroup(todayLessons, repository.getActiveSubgroup())
+                                        if (filtered.isNotEmpty()) {
+                                            LessonAlarmScheduler.scheduleAlertsForToday(context, filtered, repository)
+                                        }
+                                    }
+                                } else {
+                                    LessonAlarmScheduler.cancelAllAlerts(context)
+                                }
                             }
                         )
                     }
@@ -1740,11 +2108,41 @@ fun SettingsScreen(
                                     onClick = {
                                         notifyBeforeMinutes = mins
                                         repository.setNotifyBeforeMinutes(mins)
+                                        if (notifyBeforeLesson) {
+                                            scope.launch {
+                                                val todayStr = LocalDate.now().format(DateTimeFormatter.ISO_DATE)
+                                                val curGroup = repository.getDefaultGroup()
+                                                val todayLessons = repository.getGroupedLessons("STUDENT", curGroup, todayStr) ?: emptyList()
+                                                val filtered = repository.filterLessonsBySubgroup(todayLessons, repository.getActiveSubgroup())
+                                                if (filtered.isNotEmpty()) {
+                                                    LessonAlarmScheduler.scheduleAlertsForToday(context, filtered, repository)
+                                                }
+                                            }
+                                        }
                                     },
                                     label = { Text("$mins мин") }
                                 )
                             }
                         }
+                    }
+
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            requestNotificationPermission()
+                            ScheduleNotificationManager.showTestNotification(context)
+                            actionMessage = "Тестовое уведомление отправлено"
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.NotificationsActive,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Отправить тестовое уведомление")
                     }
                 }
             }

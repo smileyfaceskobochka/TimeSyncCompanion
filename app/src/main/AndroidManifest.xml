@@ -23,6 +23,11 @@
         </activity>
 
 
+        <!-- Lesson Alarm Broadcast Receiver -->
+        <receiver
+            android:name=".notification.LessonAlarmReceiver"
+            android:exported="false" />
+
         <!-- Glance AppWidget Receiver -->
         <receiver
             android:name=".widget.M3GlanceWidgetReceiver"

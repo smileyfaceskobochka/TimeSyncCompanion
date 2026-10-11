@@ -84,15 +84,25 @@ class DailyScheduleSyncWorker(
                 M3GlanceWidget().update(appContext, glanceId)
             }
 
+            val primaryGroup = groupsToSync.firstOrNull() ?: repository.getDefaultGroup()
+            val todayStr = today.format(DateTimeFormatter.ISO_DATE)
+            val todayLessons = repository.getGroupedLessons("STUDENT", primaryGroup, todayStr) ?: emptyList()
+
             // Post morning schedule notification if enabled
             if (repository.getNotifyDaily()) {
-                val primaryGroup = groupsToSync.firstOrNull() ?: repository.getDefaultGroup()
-                val todayStr = today.format(DateTimeFormatter.ISO_DATE)
-                val todayLessons = repository.getGroupedLessons("STUDENT", primaryGroup, todayStr) ?: emptyList()
                 com.m3.widget.glance.notification.ScheduleNotificationManager.showDailyDigestNotification(
                     appContext,
                     primaryGroup,
                     todayLessons
+                )
+            }
+
+            // Schedule pre-lesson alarms for today's pairs
+            if (repository.getNotifyBeforeLesson() && todayLessons.isNotEmpty()) {
+                com.m3.widget.glance.notification.LessonAlarmScheduler.scheduleAlertsForToday(
+                    appContext,
+                    todayLessons,
+                    repository
                 )
             }
 
