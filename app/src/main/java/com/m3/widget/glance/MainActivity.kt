@@ -110,6 +110,7 @@ import com.m3.widget.glance.notification.ScheduleNotificationManager
 import com.m3.widget.glance.ui.theme.TimeSyncTheme
 import com.m3.widget.glance.widget.M3GlanceWidget
 import com.m3.widget.glance.worker.WorkManagerScheduler
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.time.DayOfWeek
 import java.time.LocalDate
@@ -1293,7 +1294,28 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(10.dp))
 
                     var groupInput by remember { mutableStateOf(repository.getDefaultGroup()) }
+                    var groupSuggestions by remember { mutableStateOf<List<String>>(emptyList()) }
+                    var isSearching by remember { mutableStateOf(false) }
                     var isSavingGroup by remember { mutableStateOf(false) }
+
+                    // Fast dynamic search from API like in main group search
+                    LaunchedEffect(groupInput) {
+                        val q = groupInput.trim()
+                        if (q.length >= 2) {
+                            delay(120) // debounce typing
+                            isSearching = true
+                            try {
+                                groupSuggestions = TimeSyncBotApiClient.searchGroups(q).take(5)
+                            } catch (e: Exception) {
+                                groupSuggestions = emptyList()
+                            } finally {
+                                isSearching = false
+                            }
+                        } else {
+                            groupSuggestions = emptyList()
+                            isSearching = false
+                        }
+                    }
 
                     OutlinedTextField(
                         value = groupInput,
@@ -1304,7 +1326,9 @@ fun SettingsScreen(
                             Icon(Icons.Default.School, contentDescription = null)
                         },
                         trailingIcon = {
-                            if (groupInput.isNotBlank()) {
+                            if (isSearching || isSavingGroup) {
+                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            } else if (groupInput.isNotBlank()) {
                                 IconButton(onClick = {
                                     val clean = groupInput.trim()
                                     if (clean.isNotBlank()) {
@@ -1316,15 +1340,12 @@ fun SettingsScreen(
                                             M3GlanceWidget.syncWidgetData(context, clean, false)
                                             cacheInfo = repository.getCacheStatusSummary("STUDENT", clean)
                                             actionMessage = "Основная группа сохранена: $clean"
+                                            groupSuggestions = emptyList()
                                             isSavingGroup = false
                                         }
                                     }
                                 }) {
-                                    if (isSavingGroup) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                    } else {
-                                        Icon(Icons.Default.Check, contentDescription = "Сохранить")
-                                    }
+                                    Icon(Icons.Default.Check, contentDescription = "Сохранить")
                                 }
                             }
                         },
@@ -1332,35 +1353,76 @@ fun SettingsScreen(
                         singleLine = true
                     )
 
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Text(text = "Быстрый выбор:", style = MaterialTheme.typography.labelSmall)
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    val quickGroups = listOf("ИВТб-3301-05-00", "ИВТб-3302-05-00", "ИВТб-2301-05-00", "ПИб-3301-05-00")
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        quickGroups.forEach { grp ->
-                            FilterChip(
-                                selected = groupInput.trim() == grp,
-                                onClick = {
-                                    groupInput = grp
-                                    scope.launch {
-                                        isSavingGroup = true
-                                        repository.setDefaultGroup(grp)
-                                        onDefaultGroupChange(grp)
-                                        repository.fetchAndStoreScheduleFor3Days("STUDENT", grp)
-                                        M3GlanceWidget.syncWidgetData(context, grp, false)
-                                        cacheInfo = repository.getCacheStatusSummary("STUDENT", grp)
-                                        actionMessage = "Группа установлена: $grp"
-                                        isSavingGroup = false
-                                    }
-                                },
-                                label = { Text(grp) }
-                            )
+                    // Fast search results matching the query
+                    if (groupSuggestions.isNotEmpty() && (groupSuggestions.size > 1 || groupSuggestions.firstOrNull() != groupInput.trim())) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(text = "Найдено в базе ВятГУ:", style = MaterialTheme.typography.labelSmall)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            groupSuggestions.forEach { suggestion ->
+                                FilterChip(
+                                    selected = groupInput.trim() == suggestion,
+                                    onClick = {
+                                        groupInput = suggestion
+                                        groupSuggestions = emptyList()
+                                        scope.launch {
+                                            isSavingGroup = true
+                                            repository.setDefaultGroup(suggestion)
+                                            onDefaultGroupChange(suggestion)
+                                            repository.fetchAndStoreScheduleFor3Days("STUDENT", suggestion)
+                                            M3GlanceWidget.syncWidgetData(context, suggestion, false)
+                                            cacheInfo = repository.getCacheStatusSummary("STUDENT", suggestion)
+                                            actionMessage = "Основная группа установлена: $suggestion"
+                                            isSavingGroup = false
+                                        }
+                                    },
+                                    leadingIcon = {
+                                        Icon(Icons.Default.School, contentDescription = null, modifier = Modifier.size(14.dp))
+                                    },
+                                    label = { Text(suggestion) }
+                                )
+                            }
+                        }
+                    } else {
+                        // If no active search, show favorite student groups if any
+                        val favoriteGroups = remember { repository.getFavorites().filter { it.type == "STUDENT" } }
+                        if (favoriteGroups.isNotEmpty()) {
+                            Spacer(modifier = Modifier.height(8.dp))
+                            Text(text = "Избранные группы:", style = MaterialTheme.typography.labelSmall)
+                            Spacer(modifier = Modifier.height(4.dp))
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                favoriteGroups.forEach { fav ->
+                                    FilterChip(
+                                        selected = groupInput.trim() == fav.name,
+                                        onClick = {
+                                            groupInput = fav.name
+                                            groupSuggestions = emptyList()
+                                            scope.launch {
+                                                isSavingGroup = true
+                                                repository.setDefaultGroup(fav.name)
+                                                onDefaultGroupChange(fav.name)
+                                                repository.fetchAndStoreScheduleFor3Days("STUDENT", fav.name)
+                                                M3GlanceWidget.syncWidgetData(context, fav.name, false)
+                                                cacheInfo = repository.getCacheStatusSummary("STUDENT", fav.name)
+                                                actionMessage = "Основная группа сохранена: ${fav.name}"
+                                                isSavingGroup = false
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(14.dp))
+                                        },
+                                        label = { Text(fav.name) }
+                                    )
+                                }
+                            }
                         }
                     }
 
