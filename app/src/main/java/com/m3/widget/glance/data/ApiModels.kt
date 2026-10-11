@@ -109,3 +109,59 @@ data class GroupedLessonItem(
     val count: Int,
     val details: List<SubgroupDetail> = emptyList()
 )
+
+@Serializable
+data class BuildingsResponse(
+    val buildings: List<String> = emptyList(),
+    val count: Int = 0
+)
+
+@Serializable
+data class AvailablePairsResponse(
+    val building: String,
+    val date: String,
+    @SerialName("available_pairs") val availablePairs: List<Int> = emptyList()
+)
+
+@Serializable
+data class FreeRoomsResponse(
+    val building: String,
+    val date: String,
+    @SerialName("pair_number") val pairNumber: Int,
+    val time: String? = null,
+    @SerialName("free_rooms") val freeRooms: List<String> = emptyList(),
+    val count: Int = 0
+)
+
+@Serializable
+data class FreeSlotDTO(
+    @SerialName("pair_number") val pairNumber: Int,
+    val time: String
+)
+
+@Serializable
+data class CommonFreeSlotsResponse(
+    val date: String,
+    val groups: List<String> = emptyList(),
+    @SerialName("occupied_pairs") val occupiedPairs: List<Int> = emptyList(),
+    @SerialName("free_pairs") val freePairs: List<FreeSlotDTO> = emptyList(),
+    @SerialName("has_common_slots") val hasCommonSlots: Boolean = false
+)
+
+@Serializable
+data class HealthResponse(
+    val status: String = "ok",
+    val timestamp: String = "",
+    @SerialName("database_connected") val databaseConnected: Boolean = true,
+    @SerialName("tracked_groups_count") val trackedGroupsCount: Int = 0,
+    @SerialName("teachers_mapped") val teachersMapped: Boolean = true,
+    @SerialName("teachers_count") val teachersCount: Int = 0
+)
+
+@Serializable
+data class FavoriteItem(
+    val id: Long = 0,
+    val type: String, // "STUDENT" or "TEACHER"
+    val name: String,
+    val addedAt: Long = 0
+)

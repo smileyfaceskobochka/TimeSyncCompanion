@@ -4,10 +4,11 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import com.m3.widget.glance.data.FavoriteItem
 
 /**
- * SQLite helper managing local persistent storage for 3-day schedules of students and teachers.
- * Guarantees 0ms instant loading in the Glance widget, full offline support, and daily updates.
+ * SQLite helper managing local persistent storage for 3-day and week schedules of students and teachers,
+ * bookmarks / favorites, and application settings.
  */
 class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -18,9 +19,9 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "timesyncbot_schedule.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
 
-        // Table: cached_days (Aggregated 3-day schedule blocks)
+        // Table: cached_days (Aggregated schedule day blocks)
         const val TABLE_CACHED_DAYS = "cached_days"
         const val COL_DAY_ID = "id"
         const val COL_DAY_SCREEN = "screen_type"       // "STUDENT" or "TEACHER"
@@ -47,6 +48,18 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         const val COL_LESSON_SUBGROUP = "subgroup"
         const val COL_LESSON_GROUP_NAME = "group_name"
         const val COL_LESSON_UPDATED_AT = "updated_at"
+
+        // Table: favorites (Bookmarked groups and teachers)
+        const val TABLE_FAVORITES = "favorites"
+        const val COL_FAV_ID = "id"
+        const val COL_FAV_TYPE = "target_type"         // "STUDENT" or "TEACHER"
+        const val COL_FAV_NAME = "target_name"
+        const val COL_FAV_ADDED_AT = "added_at"
+
+        // Table: user_settings (Local key-value preferences)
+        const val TABLE_SETTINGS = "user_settings"
+        const val COL_SETTING_KEY = "setting_key"
+        const val COL_SETTING_VAL = "setting_val"
 
         @Volatile
         private var instance: ScheduleDatabaseHelper? = null
@@ -92,6 +105,23 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
             );
         """.trimIndent()
 
+        val createFavoritesTable = """
+            CREATE TABLE IF NOT EXISTS $TABLE_FAVORITES (
+                $COL_FAV_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_FAV_TYPE TEXT NOT NULL,
+                $COL_FAV_NAME TEXT NOT NULL,
+                $COL_FAV_ADDED_AT INTEGER NOT NULL,
+                UNIQUE($COL_FAV_TYPE, $COL_FAV_NAME) ON CONFLICT IGNORE
+            );
+        """.trimIndent()
+
+        val createSettingsTable = """
+            CREATE TABLE IF NOT EXISTS $TABLE_SETTINGS (
+                $COL_SETTING_KEY TEXT PRIMARY KEY,
+                $COL_SETTING_VAL TEXT NOT NULL
+            );
+        """.trimIndent()
+
         val indexDays = """
             CREATE INDEX IF NOT EXISTS idx_cached_days_query 
             ON $TABLE_CACHED_DAYS($COL_DAY_SCREEN, $COL_DAY_TARGET, $COL_DAY_DATE);
@@ -104,14 +134,34 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
         db.execSQL(createDaysTable)
         db.execSQL(createLessonsTable)
+        db.execSQL(createFavoritesTable)
+        db.execSQL(createSettingsTable)
         db.execSQL(indexDays)
         db.execSQL(indexLessons)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_CACHED_DAYS")
-        db.execSQL("DROP TABLE IF EXISTS $TABLE_CACHED_LESSONS")
-        onCreate(db)
+        if (oldVersion < 2) {
+            val createFavoritesTable = """
+                CREATE TABLE IF NOT EXISTS $TABLE_FAVORITES (
+                    $COL_FAV_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                    $COL_FAV_TYPE TEXT NOT NULL,
+                    $COL_FAV_NAME TEXT NOT NULL,
+                    $COL_FAV_ADDED_AT INTEGER NOT NULL,
+                    UNIQUE($COL_FAV_TYPE, $COL_FAV_NAME) ON CONFLICT IGNORE
+                );
+            """.trimIndent()
+
+            val createSettingsTable = """
+                CREATE TABLE IF NOT EXISTS $TABLE_SETTINGS (
+                    $COL_SETTING_KEY TEXT PRIMARY KEY,
+                    $COL_SETTING_VAL TEXT NOT NULL
+                );
+            """.trimIndent()
+
+            db.execSQL(createFavoritesTable)
+            db.execSQL(createSettingsTable)
+        }
     }
 
     /**
@@ -130,7 +180,6 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         try {
             val now = System.currentTimeMillis()
 
-            // 1. Insert or replace day summary
             val dayValues = ContentValues().apply {
                 put(COL_DAY_SCREEN, screen)
                 put(COL_DAY_TARGET, targetName)
@@ -146,14 +195,12 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 SQLiteDatabase.CONFLICT_REPLACE
             )
 
-            // 2. Remove previous granular lessons for this day & target
             db.delete(
                 TABLE_CACHED_LESSONS,
                 "$COL_LESSON_SCREEN = ? AND $COL_LESSON_TARGET = ? AND $COL_LESSON_DATE = ?",
                 arrayOf(screen, targetName, date)
             )
 
-            // 3. Insert fresh individual lesson rows
             for (lessonValue in individualLessons) {
                 lessonValue.put(COL_LESSON_SCREEN, screen)
                 lessonValue.put(COL_LESSON_TARGET, targetName)
@@ -170,7 +217,6 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     /**
      * Retrieve pre-grouped lessons JSON string for a specific day.
-     * Returns null if date is not in database.
      */
     fun getGroupedLessonsJson(screen: String, targetName: String, date: String): String? {
         val db = readableDatabase
@@ -185,11 +231,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
             "1"
         )
         return cursor.use {
-            if (it.moveToFirst()) {
-                it.getString(0)
-            } else {
-                null
-            }
+            if (it.moveToFirst()) it.getString(0) else null
         }
     }
 
@@ -235,8 +277,20 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
     }
 
     /**
-     * Get the latest update timestamp for a target in SQLite.
+     * Clean up records older than threshold date.
      */
+    fun deleteDaysBefore(thresholdDate: String) {
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            db.delete(TABLE_CACHED_DAYS, "$COL_DAY_DATE < ?", arrayOf(thresholdDate))
+            db.delete(TABLE_CACHED_LESSONS, "$COL_DAY_DATE < ?", arrayOf(thresholdDate))
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun getLastUpdatedTimestamp(screen: String, targetName: String): Long? {
         val db = readableDatabase
         val cursor = db.query(
@@ -249,26 +303,94 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
             null
         )
         return cursor.use {
-            if (it.moveToFirst() && !it.isNull(0)) {
-                it.getLong(0)
-            } else {
-                null
-            }
+            if (it.moveToFirst() && !it.isNull(0)) it.getLong(0) else null
         }
     }
 
-    /**
-     * Clean up records older than threshold date to keep database lean and fresh.
-     */
-    fun deleteDaysBefore(thresholdDate: String) {
+    // ================= Favorites Operations =================
+
+    fun addFavorite(type: String, name: String) {
         val db = writableDatabase
-        db.beginTransaction()
-        try {
-            db.delete(TABLE_CACHED_DAYS, "$COL_DAY_DATE < ?", arrayOf(thresholdDate))
-            db.delete(TABLE_CACHED_LESSONS, "$COL_DAY_DATE < ?", arrayOf(thresholdDate))
-            db.setTransactionSuccessful()
-        } finally {
-            db.endTransaction()
+        val values = ContentValues().apply {
+            put(COL_FAV_TYPE, type)
+            put(COL_FAV_NAME, name)
+            put(COL_FAV_ADDED_AT, System.currentTimeMillis())
+        }
+        db.insertWithOnConflict(TABLE_FAVORITES, null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun removeFavorite(type: String, name: String) {
+        val db = writableDatabase
+        db.delete(TABLE_FAVORITES, "$COL_FAV_TYPE = ? AND $COL_FAV_NAME = ?", arrayOf(type, name))
+    }
+
+    fun isFavorite(type: String, name: String): Boolean {
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_FAVORITES,
+            arrayOf(COL_FAV_ID),
+            "$COL_FAV_TYPE = ? AND $COL_FAV_NAME = ?",
+            arrayOf(type, name),
+            null,
+            null,
+            null,
+            "1"
+        )
+        return cursor.use { it.moveToFirst() }
+    }
+
+    fun getFavorites(): List<FavoriteItem> {
+        val db = readableDatabase
+        val list = mutableListOf<FavoriteItem>()
+        val cursor = db.query(
+            TABLE_FAVORITES,
+            arrayOf(COL_FAV_ID, COL_FAV_TYPE, COL_FAV_NAME, COL_FAV_ADDED_AT),
+            null,
+            null,
+            null,
+            null,
+            "$COL_FAV_ADDED_AT DESC"
+        )
+        cursor.use {
+            while (it.moveToNext()) {
+                list.add(
+                    FavoriteItem(
+                        id = it.getLong(0),
+                        type = it.getString(1),
+                        name = it.getString(2),
+                        addedAt = it.getLong(3)
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    // ================= Settings Operations =================
+
+    fun setSetting(key: String, value: String) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_SETTING_KEY, key)
+            put(COL_SETTING_VAL, value)
+        }
+        db.insertWithOnConflict(TABLE_SETTINGS, null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun getSetting(key: String, defaultValue: String): String {
+        val db = readableDatabase
+        val cursor = db.query(
+            TABLE_SETTINGS,
+            arrayOf(COL_SETTING_VAL),
+            "$COL_SETTING_KEY = ?",
+            arrayOf(key),
+            null,
+            null,
+            null,
+            "1"
+        )
+        return cursor.use {
+            if (it.moveToFirst()) it.getString(0) else defaultValue
         }
     }
 }

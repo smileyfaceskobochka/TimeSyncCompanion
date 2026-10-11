@@ -19,5 +19,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "M3WidgetGlance"
+rootProject.name = "TimeSync Companion"
 include(":app")

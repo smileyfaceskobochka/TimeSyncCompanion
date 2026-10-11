@@ -5,12 +5,14 @@ import android.content.Context
 import com.m3.widget.glance.data.db.ScheduleDatabaseHelper
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.format.DateTimeFormatter
+import java.time.temporal.TemporalAdjusters
 
 /**
- * Repository orchestrating 3-day schedule data synchronization, SQLite persistence,
- * and grouping logic for Material 3 Glance widgets.
+ * Repository orchestrating schedule data synchronization, SQLite persistence,
+ * week and next_week schedule loading, favorites management, and settings.
  */
 class ScheduleRepository(private val context: Context) {
 
@@ -38,13 +40,13 @@ class ScheduleRepository(private val context: Context) {
     }
 
     /**
-     * Fetch schedule from TimeSyncBot API for 3 days starting from startDate,
-     * transform lessons into combined grouped format, and persist transactionally into SQLite.
+     * Fetch schedule from TimeSyncBot API for N days (defaults to 3 for widget rolling window).
      */
-    suspend fun fetchAndStoreScheduleFor3Days(
+    suspend fun fetchAndStoreDays(
         screen: String,
         targetName: String,
-        startDate: LocalDate = LocalDate.now()
+        startDate: LocalDate = LocalDate.now(),
+        daysCount: Int = 3
     ): Result<Map<String, List<GroupedLessonItem>>> {
         return runCatching {
             val startDateStr = startDate.format(DateTimeFormatter.ISO_DATE)
@@ -53,7 +55,7 @@ class ScheduleRepository(private val context: Context) {
             if (screen == "TEACHER") {
                 val resp = TimeSyncBotApiClient.getTeacherSchedule(
                     teacherName = targetName,
-                    days = 3,
+                    days = daysCount,
                     date = startDateStr
                 )
 
@@ -89,7 +91,7 @@ class ScheduleRepository(private val context: Context) {
             } else {
                 val resp = TimeSyncBotApiClient.getGroupSchedule(
                     groupName = targetName,
-                    days = 3,
+                    days = daysCount,
                     date = startDateStr
                 )
 
@@ -124,16 +126,70 @@ class ScheduleRepository(private val context: Context) {
                 }
             }
 
-            // Clean up obsolete records older than startDate
-            dbHelper.deleteDaysBefore(startDateStr)
-
             resultMap
         }
     }
 
     /**
-     * Group teacher raw lessons into UI items (collapsible subgroups/rooms).
+     * Convenience method for rolling 3-day window sync.
      */
+    suspend fun fetchAndStoreScheduleFor3Days(
+        screen: String,
+        targetName: String,
+        startDate: LocalDate = LocalDate.now()
+    ): Result<Map<String, List<GroupedLessonItem>>> {
+        val result = fetchAndStoreDays(screen, targetName, startDate, daysCount = 3)
+        if (result.isSuccess) {
+            val startDateStr = startDate.format(DateTimeFormatter.ISO_DATE)
+            dbHelper.deleteDaysBefore(startDateStr)
+        }
+        return result
+    }
+
+    /**
+     * Fetch entire week schedule (Monday through Saturday) for current week or next week.
+     */
+    suspend fun fetchWeekSchedule(
+        screen: String,
+        targetName: String,
+        isNextWeek: Boolean
+    ): Result<Map<String, List<GroupedLessonItem>>> {
+        val today = LocalDate.now()
+        val baseMonday = today.with(TemporalAdjusters.previousOrSame(DayOfWeek.MONDAY))
+        val targetMonday = if (isNextWeek) baseMonday.plusWeeks(1L) else baseMonday
+
+        return fetchAndStoreDays(screen, targetName, startDate = targetMonday, daysCount = 7)
+    }
+
+    /**
+     * Filter or customize lessons according to user's selected subgroup.
+     */
+    fun filterLessonsBySubgroup(
+        lessons: List<GroupedLessonItem>,
+        preferredSubgroup: Int
+    ): List<GroupedLessonItem> {
+        if (preferredSubgroup <= 0) return lessons
+
+        return lessons.mapNotNull { item ->
+            if (item.details.isEmpty()) {
+                item
+            } else {
+                val matchingDetails = item.details.filter { d ->
+                    d.subgroup == null || d.subgroup.contains("$preferredSubgroup")
+                }
+                if (matchingDetails.isEmpty()) {
+                    null
+                } else {
+                    item.copy(
+                        details = matchingDetails,
+                        count = matchingDetails.size,
+                        location = matchingDetails.firstOrNull()?.location ?: item.location
+                    )
+                }
+            }
+        }
+    }
+
     private fun groupTeacherLessons(rawLessons: List<TeacherLesson>): List<GroupedLessonItem> {
         val result = mutableListOf<GroupedLessonItem>()
         val grouped = rawLessons.groupBy { "${it.pairNumber ?: 0}__${it.subject.trim()}" }
@@ -185,9 +241,6 @@ class ScheduleRepository(private val context: Context) {
         return result
     }
 
-    /**
-     * Group student raw lessons into UI items (collapsible subgroups/teachers/rooms).
-     */
     private fun groupStudentLessons(rawLessons: List<StudentLesson>): List<GroupedLessonItem> {
         val result = mutableListOf<GroupedLessonItem>()
         val grouped = rawLessons.groupBy { "${it.pairNumber ?: 0}__${it.subject.trim()}" }
@@ -240,9 +293,6 @@ class ScheduleRepository(private val context: Context) {
         return result
     }
 
-    /**
-     * Returns a human-readable status of the cached days in SQLite.
-     */
     fun getCacheStatusSummary(screen: String, targetName: String): String {
         val dates = dbHelper.getCachedDates(screen, targetName)
         val lastUpdate = dbHelper.getLastUpdatedTimestamp(screen, targetName)
@@ -260,7 +310,53 @@ class ScheduleRepository(private val context: Context) {
         return "SQLite кэш: ${dates.size} дн. (${dates.joinToString(", ")}) • Обновлено: $updateTimeStr"
     }
 
-    fun getLastUpdatedTimestamp(screen: String, targetName: String): Long? {
-        return dbHelper.getLastUpdatedTimestamp(screen, targetName)
+    // ================= Favorites =================
+
+    fun getFavorites(): List<FavoriteItem> = dbHelper.getFavorites()
+
+    fun isFavorite(type: String, name: String): Boolean = dbHelper.isFavorite(type, name)
+
+    fun toggleFavorite(type: String, name: String): Boolean {
+        return if (dbHelper.isFavorite(type, name)) {
+            dbHelper.removeFavorite(type, name)
+            false
+        } else {
+            dbHelper.addFavorite(type, name)
+            true
+        }
+    }
+
+    // ================= User Settings =================
+
+    fun getActiveSubgroup(): Int {
+        return dbHelper.getSetting("active_subgroup", "0").toIntOrNull() ?: 0
+    }
+
+    fun setActiveSubgroup(subgroup: Int) {
+        dbHelper.setSetting("active_subgroup", subgroup.toString())
+    }
+
+    fun getNotifyDaily(): Boolean {
+        return dbHelper.getSetting("notify_daily", "true").toBoolean()
+    }
+
+    fun setNotifyDaily(value: Boolean) {
+        dbHelper.setSetting("notify_daily", value.toString())
+    }
+
+    fun getNotifyBeforeLesson(): Boolean {
+        return dbHelper.getSetting("notify_before_lesson", "true").toBoolean()
+    }
+
+    fun setNotifyBeforeLesson(value: Boolean) {
+        dbHelper.setSetting("notify_before_lesson", value.toString())
+    }
+
+    fun getNotifyBeforeMinutes(): Int {
+        return dbHelper.getSetting("notify_before_minutes", "15").toIntOrNull() ?: 15
+    }
+
+    fun setNotifyBeforeMinutes(minutes: Int) {
+        dbHelper.setSetting("notify_before_minutes", minutes.toString())
     }
 }

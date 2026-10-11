@@ -100,4 +100,76 @@ object TimeSyncBotApiClient {
             }
         }.body<StudentScheduleResponse>()
     }
+
+    /**
+     * Get list of university campus buildings.
+     */
+    suspend fun getBuildings(baseUrl: String = DEFAULT_BASE_URL): List<String> {
+        val url = "$baseUrl/occupancy/buildings"
+        val response = httpClient.get(url).body<BuildingsResponse>()
+        return response.buildings
+    }
+
+    /**
+     * Get available pairs with schedule records for building and date.
+     */
+    suspend fun getAvailablePairs(
+        building: String,
+        date: String? = null,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): List<Int> {
+        val url = "$baseUrl/occupancy/available-pairs"
+        val response = httpClient.get(url) {
+            parameter("building", building)
+            if (!date.isNullOrBlank()) {
+                parameter("date", date)
+            }
+        }.body<AvailablePairsResponse>()
+        return response.availablePairs
+    }
+
+    /**
+     * Find unoccupied rooms in building for given date and pair.
+     */
+    suspend fun getFreeRooms(
+        building: String,
+        pair: Int,
+        date: String? = null,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): FreeRoomsResponse {
+        val url = "$baseUrl/occupancy/free-rooms"
+        return httpClient.get(url) {
+            parameter("building", building)
+            parameter("pair", pair)
+            if (!date.isNullOrBlank()) {
+                parameter("date", date)
+            }
+        }.body<FreeRoomsResponse>()
+    }
+
+    /**
+     * Find mutual free windows/slots between multiple academic groups.
+     */
+    suspend fun getCommonFreeSlots(
+        groups: List<String>,
+        date: String? = null,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): CommonFreeSlotsResponse {
+        val url = "$baseUrl/meetings/free-slots"
+        val groupsParam = groups.joinToString(",")
+        return httpClient.get(url) {
+            parameter("groups", groupsParam)
+            if (!date.isNullOrBlank()) {
+                parameter("date", date)
+            }
+        }.body<CommonFreeSlotsResponse>()
+    }
+
+    /**
+     * Check backend system and database health status.
+     */
+    suspend fun getHealth(baseUrl: String = DEFAULT_BASE_URL): HealthResponse {
+        val url = "$baseUrl/health"
+        return httpClient.get(url).body<HealthResponse>()
+    }
 }

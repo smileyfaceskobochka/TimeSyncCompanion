@@ -118,14 +118,15 @@ class M3GlanceWidget : GlanceAppWidget() {
             // 1. Try reading from SQLite cache first
             val cached = repository.getGroupedLessons(screen, targetName, dateStr)
             if (cached != null) {
-                return cached
+                return repository.filterLessonsBySubgroup(cached, repository.getActiveSubgroup())
             }
 
             // 2. Fetch 3-day window from API and persist in SQLite
             repository.fetchAndStoreScheduleFor3Days(screen, targetName, today)
 
             // 3. Return from SQLite
-            return repository.getGroupedLessons(screen, targetName, dateStr) ?: emptyList()
+            val fresh = repository.getGroupedLessons(screen, targetName, dateStr) ?: emptyList()
+            return repository.filterLessonsBySubgroup(fresh, repository.getActiveSubgroup())
         }
 
         /**
@@ -153,7 +154,8 @@ class M3GlanceWidget : GlanceAppWidget() {
 
             val targetDateStr = today.plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val lessons = repository.getGroupedLessons(screen, targetName, targetDateStr) ?: emptyList()
-            val jsonStr = json.encodeToString(lessons)
+            val filteredLessons = repository.filterLessonsBySubgroup(lessons, repository.getActiveSubgroup())
+            val jsonStr = json.encodeToString(filteredLessons)
 
             updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { p ->
                 p.toMutablePreferences().apply {
@@ -732,8 +734,9 @@ class SelectScreenAction : ActionCallback {
         val cachedLessons = repository.getGroupedLessons(screen, targetName, targetDate)
 
         if (cachedLessons != null) {
-            // Instant SQLite switch!
-            val jsonStr = Json.encodeToString(cachedLessons)
+            // Instant SQLite switch with subgroup filter!
+            val filteredLessons = repository.filterLessonsBySubgroup(cachedLessons, repository.getActiveSubgroup())
+            val jsonStr = Json.encodeToString(filteredLessons)
             updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { p ->
                 p.toMutablePreferences().apply {
                     this[M3GlanceWidget.KEY_SCREEN] = screen
@@ -784,8 +787,9 @@ class SelectDayAction : ActionCallback {
         val cachedLessons = repository.getGroupedLessons(screen, targetName, targetDate)
 
         if (cachedLessons != null) {
-            // Instant SQLite switch!
-            val jsonStr = Json.encodeToString(cachedLessons)
+            // Instant SQLite switch with subgroup filter!
+            val filteredLessons = repository.filterLessonsBySubgroup(cachedLessons, repository.getActiveSubgroup())
+            val jsonStr = Json.encodeToString(filteredLessons)
             updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { p ->
                 p.toMutablePreferences().apply {
                     this[M3GlanceWidget.KEY_DAY_OFFSET] = day

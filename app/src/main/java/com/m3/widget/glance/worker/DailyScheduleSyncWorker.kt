@@ -84,6 +84,18 @@ class DailyScheduleSyncWorker(
                 M3GlanceWidget().update(appContext, glanceId)
             }
 
+            // Post morning schedule notification if enabled
+            if (repository.getNotifyDaily()) {
+                val primaryGroup = groupsToSync.firstOrNull() ?: "ИВТб-1301-06-00"
+                val todayStr = today.format(DateTimeFormatter.ISO_DATE)
+                val todayLessons = repository.getGroupedLessons("STUDENT", primaryGroup, todayStr) ?: emptyList()
+                com.m3.widget.glance.notification.ScheduleNotificationManager.showDailyDigestNotification(
+                    appContext,
+                    primaryGroup,
+                    todayLessons
+                )
+            }
+
             Result.success()
         } catch (e: Exception) {
             e.printStackTrace()
