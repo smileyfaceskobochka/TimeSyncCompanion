@@ -397,6 +397,84 @@ class ScheduleRepository(private val context: Context) {
         }
     }
 
+    // ================= Widget Filter Composition =================
+
+    /**
+     * Single composition point for widget/app schedule filtering:
+     *  1. subgroup filter (existing behaviour, order preserved)
+     *  2. tracked (favourite) subjects filter — applies only when the tracking
+     *     list is non-empty AND the screen is STUDENT; when empty shows everything.
+     */
+    fun applyScheduleFilters(lessons: List<GroupedLessonItem>, screen: String = "STUDENT"): List<GroupedLessonItem> {
+        val bySubgroup = filterLessonsBySubgroup(lessons, getActiveSubgroup())
+        return filterLessonsByTrackedSubjects(bySubgroup, screen)
+    }
+
+    fun filterLessonsByTrackedSubjects(
+        lessons: List<GroupedLessonItem>,
+        screen: String = "STUDENT"
+    ): List<GroupedLessonItem> {
+        val tracked = getTrackedSubjects()
+        if (screen != "STUDENT" || tracked.isEmpty()) return lessons
+
+        val trackedExact = tracked.map { it.trim().lowercase() }.toSet()
+        val filtered = lessons.filter { item ->
+            val candidates = buildList {
+                add(item.subject)
+                item.details.forEach { d -> d.subject?.let { add(it) } }
+            }
+            // A grouped card ("По выбору") stays visible when any of its directions is tracked
+            candidates.any { subj ->
+                val clean = subj.trim().lowercase()
+                trackedExact.any { t -> clean == t || clean.startsWith(t) || t.startsWith(clean) }
+            }
+        }
+        return filtered
+    }
+
+    // ================= Tracked Subjects =================
+
+    fun getTrackedSubjects(): List<String> = dbHelper.getTrackedSubjects()
+
+    fun addTrackedSubject(subject: String) {
+        dbHelper.addTrackedSubject(subject)
+    }
+
+    fun removeTrackedSubject(subject: String) {
+        dbHelper.removeTrackedSubject(subject)
+    }
+
+    fun clearTrackedSubjects() {
+        dbHelper.clearTrackedSubjects()
+    }
+
+    fun isTrackedSubject(subject: String): Boolean {
+        val clean = subject.trim().lowercase()
+        return getTrackedSubjects().any { it.trim().lowercase() == clean }
+    }
+
+    fun toggleTrackedSubject(subject: String): Boolean {
+        return if (isTrackedSubject(subject)) {
+            removeTrackedSubject(subject)
+            false
+        } else {
+            addTrackedSubject(subject)
+            true
+        }
+    }
+
+    // ================= Notes (client-local only) =================
+
+    fun getNotes(): List<NoteItem> = dbHelper.getNotes()
+
+    fun addNote(text: String, noteTime: String): Long = dbHelper.addNote(text, noteTime)
+
+    fun updateNote(id: Long, text: String, noteTime: String) = dbHelper.updateNote(id, text, noteTime)
+
+    fun setNoteDone(id: Long, done: Boolean) = dbHelper.setNoteDone(id, done)
+
+    fun deleteNote(id: Long) = dbHelper.deleteNote(id)
+
     // ================= User Settings =================
 
     fun getActiveSubgroup(): Int {

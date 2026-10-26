@@ -5,10 +5,11 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import com.m3.widget.glance.data.FavoriteItem
+import com.m3.widget.glance.data.NoteItem
 
 /**
  * SQLite helper managing local persistent storage for 3-day and week schedules of students and teachers,
- * bookmarks / favorites, and application settings.
+ * bookmarks / favorites, local time-stamped notes, tracked (favourite) subjects, and application settings.
  */
 class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
     context.applicationContext,
@@ -19,7 +20,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "timesyncbot_schedule.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
 
         // Table: cached_days (Aggregated schedule day blocks)
         const val TABLE_CACHED_DAYS = "cached_days"
@@ -60,6 +61,18 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         const val TABLE_SETTINGS = "user_settings"
         const val COL_SETTING_KEY = "setting_key"
         const val COL_SETTING_VAL = "setting_val"
+
+        // Table: notes (Local time-stamped reminders, never synced to the server)
+        const val TABLE_NOTES = "notes"
+        const val COL_NOTE_ID = "id"
+        const val COL_NOTE_TEXT = "text"
+        const val COL_NOTE_TIME = "note_time"          // ISO-8601 local "yyyy-MM-dd'T'HH:mm"
+        const val COL_NOTE_CREATED_AT = "created_at"   // ISO-8601 local "yyyy-MM-dd'T'HH:mm"
+        const val COL_NOTE_DONE = "is_done"            // 0 / 1
+
+        // Table: tracked_subjects (Favourite subjects driving range schedule filtering)
+        const val TABLE_TRACKED_SUBJECTS = "tracked_subjects"
+        const val COL_TRACKED_SUBJECT = "subject"
 
         @Volatile
         private var instance: ScheduleDatabaseHelper? = null
@@ -122,6 +135,22 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
             );
         """.trimIndent()
 
+        val createNotesTable = """
+            CREATE TABLE IF NOT EXISTS $TABLE_NOTES (
+                $COL_NOTE_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_NOTE_TEXT TEXT NOT NULL,
+                $COL_NOTE_TIME TEXT NOT NULL,
+                $COL_NOTE_CREATED_AT TEXT NOT NULL,
+                $COL_NOTE_DONE INTEGER NOT NULL DEFAULT 0
+            );
+        """.trimIndent()
+
+        val createTrackedSubjectsTable = """
+            CREATE TABLE IF NOT EXISTS $TABLE_TRACKED_SUBJECTS (
+                $COL_TRACKED_SUBJECT TEXT PRIMARY KEY
+            );
+        """.trimIndent()
+
         val indexDays = """
             CREATE INDEX IF NOT EXISTS idx_cached_days_query 
             ON $TABLE_CACHED_DAYS($COL_DAY_SCREEN, $COL_DAY_TARGET, $COL_DAY_DATE);
@@ -132,12 +161,20 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
             ON $TABLE_CACHED_LESSONS($COL_LESSON_SCREEN, $COL_LESSON_TARGET, $COL_LESSON_DATE);
         """.trimIndent()
 
+        val indexNotes = """
+            CREATE INDEX IF NOT EXISTS idx_notes_note_time 
+            ON $TABLE_NOTES($COL_NOTE_TIME);
+        """.trimIndent()
+
         db.execSQL(createDaysTable)
         db.execSQL(createLessonsTable)
         db.execSQL(createFavoritesTable)
         db.execSQL(createSettingsTable)
+        db.execSQL(createNotesTable)
+        db.execSQL(createTrackedSubjectsTable)
         db.execSQL(indexDays)
         db.execSQL(indexLessons)
+        db.execSQL(indexNotes)
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -161,6 +198,27 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
             db.execSQL(createFavoritesTable)
             db.execSQL(createSettingsTable)
+        }
+
+        if (oldVersion < 3) {
+            val createNotesTable = """
+                CREATE TABLE IF NOT EXISTS $TABLE_NOTES (
+                    $COL_NOTE_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                    $COL_NOTE_TEXT TEXT NOT NULL,
+                    $COL_NOTE_TIME TEXT NOT NULL,
+                    $COL_NOTE_CREATED_AT TEXT NOT NULL,
+                    $COL_NOTE_DONE INTEGER NOT NULL DEFAULT 0
+                );
+            """.trimIndent()
+
+            val createTrackedSubjectsTable = """
+                CREATE TABLE IF NOT EXISTS $TABLE_TRACKED_SUBJECTS (
+                    $COL_TRACKED_SUBJECT TEXT PRIMARY KEY
+                );
+            """.trimIndent()
+
+            db.execSQL(createNotesTable)
+            db.execSQL(createTrackedSubjectsTable)
         }
     }
 
@@ -438,6 +496,129 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
             }
         }
         return list
+    }
+
+    // ================= Notes Operations (client-local only) =================
+
+    fun addNote(text: String, noteTime: String): Long {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_NOTE_TEXT, text.trim())
+            put(COL_NOTE_TIME, noteTime)
+            put(COL_NOTE_CREATED_AT, java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME).toString())
+            put(COL_NOTE_DONE, 0)
+        }
+        return db.insert(TABLE_NOTES, null, values)
+    }
+
+    fun updateNote(id: Long, text: String, noteTime: String) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_NOTE_TEXT, text.trim())
+            put(COL_NOTE_TIME, noteTime)
+        }
+        db.update(TABLE_NOTES, values, "$COL_NOTE_ID = ?", arrayOf(id.toString()))
+    }
+
+    fun setNoteDone(id: Long, done: Boolean) {
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_NOTE_DONE, if (done) 1 else 0)
+        }
+        db.update(TABLE_NOTES, values, "$COL_NOTE_ID = ?", arrayOf(id.toString()))
+    }
+
+    fun deleteNote(id: Long) {
+        val db = writableDatabase
+        db.delete(TABLE_NOTES, "$COL_NOTE_ID = ?", arrayOf(id.toString()))
+    }
+
+    fun getNotes(): List<NoteItem> {
+        val db = readableDatabase
+        val list = mutableListOf<NoteItem>()
+        val cursor = db.query(
+            TABLE_NOTES,
+            arrayOf(COL_NOTE_ID, COL_NOTE_TEXT, COL_NOTE_TIME, COL_NOTE_CREATED_AT, COL_NOTE_DONE),
+            null,
+            null,
+            null,
+            null,
+            "$COL_NOTE_TIME ASC"
+        )
+        cursor.use {
+            while (it.moveToNext()) {
+                list.add(
+                    NoteItem(
+                        id = it.getLong(0),
+                        text = it.getString(1),
+                        noteTime = it.getString(2),
+                        createdAt = it.getString(3) ?: "",
+                        isDone = it.getInt(4) == 1
+                    )
+                )
+            }
+        }
+        return list
+    }
+
+    fun getUpcomingNoteIdsAndTimes(): List<Pair<Long, String>> {
+        return getNotes()
+            .filter { !it.isDone }
+            .filter {
+                try {
+                    java.time.LocalDateTime.parse(it.noteTime)
+                        .atZone(java.time.ZoneId.systemDefault())
+                        .toInstant()
+                        .toEpochMilli() > System.currentTimeMillis()
+                } catch (e: Exception) { false }
+            }
+            .sortedBy { it.noteTime }
+            .map { it.id to it.noteTime }
+    }
+
+    fun getNoteById(id: Long): NoteItem? = getNotes().firstOrNull { it.id == id }
+
+    // ================= Tracked Subjects Operations =================
+
+    fun addTrackedSubject(subject: String) {
+        val clean = subject.trim()
+        if (clean.isBlank()) return
+        val db = writableDatabase
+        val values = ContentValues().apply {
+            put(COL_TRACKED_SUBJECT, clean)
+        }
+        db.insertWithOnConflict(TABLE_TRACKED_SUBJECTS, null, values, SQLiteDatabase.CONFLICT_IGNORE)
+    }
+
+    fun removeTrackedSubject(subject: String) {
+        val db = writableDatabase
+        db.delete(TABLE_TRACKED_SUBJECTS, "$COL_TRACKED_SUBJECT = ?", arrayOf(subject.trim()))
+    }
+
+    fun getTrackedSubjects(): List<String> {
+        val db = readableDatabase
+        val list = mutableListOf<String>()
+        val cursor = db.query(
+            TABLE_TRACKED_SUBJECTS,
+            arrayOf(COL_TRACKED_SUBJECT),
+            null,
+            null,
+            null,
+            null,
+            "$COL_TRACKED_SUBJECT ASC"
+        )
+        cursor.use {
+            while (it.moveToNext()) {
+                val s = it.getString(0)
+                list.add(s)
+            }
+        }
+        return list
+    }
+
+    fun clearTrackedSubjects() {
+        val db = writableDatabase
+        db.delete(TABLE_TRACKED_SUBJECTS, null, null)
     }
 
     // ================= Settings Operations =================

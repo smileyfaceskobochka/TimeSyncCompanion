@@ -21,9 +21,11 @@ object ScheduleNotificationManager {
 
     const val CHANNEL_DAILY = "timesync_daily_channel"
     const val CHANNEL_LESSONS = "timesync_lessons_channel"
+    const val CHANNEL_NOTES = "timesync_notes_channel"
 
     private const val NOTIF_ID_DAILY = 1001
     private const val NOTIF_ID_LESSON_BASE = 2000
+    private const val NOTIF_ID_NOTE_BASE = 4000
 
     fun initChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -45,8 +47,17 @@ object ScheduleNotificationManager {
                 description = "Оповещения о начале пары и аудитории"
             }
 
+            val notesChannel = NotificationChannel(
+                CHANNEL_NOTES,
+                "Напоминания из заметок",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Локальные напоминания, созданные в разделе «Заметки»"
+            }
+
             notificationManager.createNotificationChannel(dailyChannel)
             notificationManager.createNotificationChannel(lessonsChannel)
+            notificationManager.createNotificationChannel(notesChannel)
         }
     }
 
@@ -171,6 +182,43 @@ object ScheduleNotificationManager {
 
         try {
             NotificationManagerCompat.from(context).notify(9999, builder.build())
+        } catch (e: SecurityException) {
+            e.printStackTrace()
+        }
+    }
+
+    /**
+     * Post a note reminder notification (client-local notes feature).
+     */
+    fun showNoteNotification(
+        context: Context,
+        noteId: Long,
+        text: String
+    ) {
+        initChannels(context)
+
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            context,
+            (noteId % Int.MAX_VALUE).toInt(),
+            intent,
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        val builder = NotificationCompat.Builder(context, CHANNEL_NOTES)
+            .setSmallIcon(R.drawable.ic_school)
+            .setContentTitle("📝 Заметка")
+            .setContentText(text)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(text))
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setContentIntent(pendingIntent)
+            .setAutoCancel(true)
+
+        val notifId = NOTIF_ID_NOTE_BASE + (noteId % 100000).toInt()
+        try {
+            NotificationManagerCompat.from(context).notify(notifId, builder.build())
         } catch (e: SecurityException) {
             e.printStackTrace()
         }

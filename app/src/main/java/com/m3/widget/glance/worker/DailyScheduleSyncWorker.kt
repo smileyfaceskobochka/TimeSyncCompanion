@@ -74,7 +74,7 @@ class DailyScheduleSyncWorker(
 
                 val targetDate = today.plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
                 val lessons = repository.getGroupedLessons(screen, targetName, targetDate) ?: emptyList()
-                val jsonStr = Json.encodeToString(lessons)
+                val jsonStr = Json.encodeToString(repository.applyScheduleFilters(lessons, screen))
 
                 updateAppWidgetState(appContext, PreferencesGlanceStateDefinition, glanceId) { p ->
                     p.toMutablePreferences().apply {
@@ -88,14 +88,10 @@ class DailyScheduleSyncWorker(
             val todayStr = today.format(DateTimeFormatter.ISO_DATE)
             val todayLessons = repository.getGroupedLessons("STUDENT", primaryGroup, todayStr) ?: emptyList()
 
-            // Post morning schedule notification if enabled
-            if (repository.getNotifyDaily()) {
-                com.m3.widget.glance.notification.ScheduleNotificationManager.showDailyDigestNotification(
-                    appContext,
-                    primaryGroup,
-                    todayLessons
-                )
-            }
+            // NOTE: the morning digest notification is intentionally NOT posted here.
+            // It is delivered by DigestAlarmScheduler/DigestAlarmReceiver at the exact
+            // user-configured notify_daily_time (AlarmManager), which fixes the
+            // "digest arrives whenever WorkManager runs" drift bug.
 
             // Schedule pre-lesson alarms for today's pairs
             if (repository.getNotifyBeforeLesson() && todayLessons.isNotEmpty()) {

@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DateRange
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Domain
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.EventBusy
 import androidx.compose.material.icons.filled.EventRepeat
@@ -68,8 +69,10 @@ import androidx.compose.material.icons.filled.Today
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ElevatedCard
 import androidx.compose.material3.FilterChip
@@ -93,20 +96,26 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.m3.widget.glance.data.CalendarEventReader
 import com.m3.widget.glance.data.FavoriteItem
 import com.m3.widget.glance.data.FreeRoomsResponse
 import com.m3.widget.glance.data.GroupedLessonItem
 import com.m3.widget.glance.data.HealthResponse
+import com.m3.widget.glance.data.NoteItem
 import com.m3.widget.glance.data.ScheduleRepository
 import com.m3.widget.glance.data.TimeSyncBotApiClient
 import com.m3.widget.glance.notification.ScheduleNotificationManager
+import com.m3.widget.glance.notification.NoteAlarmScheduler
+import com.m3.widget.glance.notification.DigestAlarmScheduler
 import com.m3.widget.glance.ui.theme.TimeSyncTheme
 import com.m3.widget.glance.widget.M3GlanceWidget
 import com.m3.widget.glance.worker.WorkManagerScheduler
@@ -117,10 +126,16 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.InputChip
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.TimePicker
+import androidx.compose.material3.TimePickerLayoutType
+import androidx.compose.material3.rememberTimePickerState
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
 import com.m3.widget.glance.notification.LessonAlarmScheduler
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import androidx.compose.material.icons.filled.Dns
@@ -134,6 +149,7 @@ import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
+import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
 import java.time.temporal.ChronoUnit
@@ -143,6 +159,12 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         ScheduleNotificationManager.initChannels(applicationContext)
+        // Re-arm exact alarms on app open (covers missed BOOT_COMPLETED edge cases,
+        // restored backups, or updates that wiped pending registrations)
+        lifecycleScope.launch(Dispatchers.IO) {
+            NoteAlarmScheduler.scheduleAll(applicationContext)
+            DigestAlarmScheduler.schedule(applicationContext)
+        }
         setContent {
             TimeSyncCompanionApp()
         }
@@ -153,6 +175,7 @@ enum class NavigationScreen(val title: String, val icon: androidx.compose.ui.gra
     SCHEDULE("Расписание", Icons.Default.CalendarMonth),
     OCCUPANCY("Аудитории", Icons.Default.MeetingRoom),
     MEETINGS("Встречи", Icons.Default.Groups),
+    NOTES("Заметки", Icons.Default.EditNote),
     SETTINGS("Настройки", Icons.Default.Settings)
 }
 
@@ -207,6 +230,7 @@ fun TimeSyncCompanionApp() {
                     )
                     NavigationScreen.OCCUPANCY -> OccupancyScreen()
                     NavigationScreen.MEETINGS -> MeetingsScreen(repository = repository)
+                    NavigationScreen.NOTES -> NotesScreen(repository = repository)
                     NavigationScreen.SETTINGS -> SettingsScreen(
                         repository = repository,
                         themeMode = themeMode,
@@ -475,6 +499,20 @@ fun ScheduleScreen(
     var scheduleMap by remember { mutableStateOf<Map<String, List<GroupedLessonItem>>>(emptyMap()) }
     var expandedDaySet by remember { mutableStateOf<Set<String>>(emptySet()) }
     var expandedLessonSet by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    // Tracked (favourite) subjects — drive the range schedule filter everywhere
+    var trackedSubjectsState by remember { mutableStateOf(repository.getTrackedSubjects().toSet()) }
+
+    fun toggleTrackedSubject(subject: String) {
+        repository.toggleTrackedSubject(subject)
+        trackedSubjectsState = repository.getTrackedSubjects().toSet()
+        // Widget view is derived from the same filter on every refresh; nudge it
+        scope.launch {
+            if (!isTeacher) {
+                M3GlanceWidget.syncWidgetData(context, targetQuery.trim(), isTeacher)
+            }
+        }
+    }
 
     fun refreshFavorites() {
         favorites = repository.getFavorites()
@@ -861,7 +899,13 @@ fun ScheduleScreen(
 
             val targetDate = LocalDate.now().plusDays(selectedDayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val rawLessons = scheduleMap[targetDate] ?: emptyList()
-            val lessons = repository.filterLessonsBySubgroup(rawLessons, selectedSubgroup)
+            val lessons = repository.applyScheduleFilters(rawLessons)
+
+            CalendarDayEventsSection(
+                repository = repository,
+                dateStr = targetDate
+            )
+            Spacer(modifier = Modifier.height(8.dp))
 
             DayScheduleList(
                 dateStr = targetDate,
@@ -869,6 +913,8 @@ fun ScheduleScreen(
                 expandedLessonSet = expandedLessonSet,
                 activeLessonId = if (targetDate == todayDateStr && currentLessonStatus.isOngoing) currentLessonStatus.activeLesson?.id else null,
                 minutesLeft = currentLessonStatus.minutesLeft,
+                trackedSubjects = trackedSubjectsState,
+                onToggleTracked = { subject -> toggleTrackedSubject(subject) },
                 onToggleExpand = { id ->
                     expandedLessonSet = if (expandedLessonSet.contains(id)) expandedLessonSet - id else expandedLessonSet + id
                 }
@@ -897,7 +943,7 @@ fun ScheduleScreen(
                     items(sortedDates) { dateStr ->
                         val isDayExpanded = expandedDaySet.contains(dateStr)
                         val rawLessons = scheduleMap[dateStr] ?: emptyList()
-                        val lessons = repository.filterLessonsBySubgroup(rawLessons, selectedSubgroup)
+                        val lessons = repository.applyScheduleFilters(rawLessons)
 
                         ElevatedCard(
                             modifier = Modifier.fillMaxWidth(),
@@ -952,6 +998,8 @@ fun ScheduleScreen(
                                                     isExpanded = expandedLessonSet.contains(item.id),
                                                     isOngoing = (dateStr == todayDateStr && item.id == currentLessonStatus.activeLesson?.id),
                                                     minutesLeft = currentLessonStatus.minutesLeft,
+                                                    isTracked = trackedSubjectsState.any { it.equals(item.subject.trim(), ignoreCase = true) },
+                                                    onToggleTracked = if (!isTeacher) { subject -> toggleTrackedSubject(subject) } else null,
                                                     onToggleExpand = { id ->
                                                         expandedLessonSet = if (expandedLessonSet.contains(id)) expandedLessonSet - id else expandedLessonSet + id
                                                     }
@@ -978,6 +1026,8 @@ fun DayScheduleList(
     expandedLessonSet: Set<String>,
     activeLessonId: String? = null,
     minutesLeft: Long = 0,
+    trackedSubjects: Set<String>? = null,
+    onToggleTracked: ((String) -> Unit)? = null,
     onToggleExpand: (String) -> Unit
 ) {
     if (lessons.isEmpty()) {
@@ -997,7 +1047,7 @@ fun DayScheduleList(
                 )
                 Spacer(modifier = Modifier.height(8.dp))
                 Text("Занятий нет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Text("Свободный день ($dateStr)", style = MaterialTheme.typography.bodySmall)
+                Text("Свободный день ($dateStr)", style = MaterialTheme.typography.bodySmall, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
             }
         }
     } else {
@@ -1011,6 +1061,8 @@ fun DayScheduleList(
                     isExpanded = expandedLessonSet.contains(item.id),
                     isOngoing = (item.id == activeLessonId),
                     minutesLeft = minutesLeft,
+                    isTracked = trackedSubjects?.any { it.equals(item.subject.trim(), ignoreCase = true) } ?: false,
+                    onToggleTracked = onToggleTracked,
                     onToggleExpand = onToggleExpand
                 )
             }
@@ -1024,6 +1076,8 @@ fun LessonItemRowView(
     isExpanded: Boolean,
     isOngoing: Boolean = false,
     minutesLeft: Long = 0,
+    isTracked: Boolean = false,
+    onToggleTracked: ((String) -> Unit)? = null,
     onToggleExpand: (String) -> Unit
 ) {
     val isMultiEntry = item.count > 1 || item.details.size > 1
@@ -1069,6 +1123,21 @@ fun LessonItemRowView(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
+                // Track / untrack subject star (only wired on the student screen)
+                if (onToggleTracked != null) {
+                    IconButton(
+                        onClick = { onToggleTracked(item.subject) },
+                        modifier = Modifier.padding(end = 2.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (isTracked) Icons.Default.Star else Icons.Default.StarBorder,
+                            contentDescription = if (isTracked) "Не отслеживать предмет" else "Отслеживать предмет",
+                            tint = if (isTracked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 // Pair badge
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -1763,8 +1832,437 @@ fun MeetingsScreen(repository: ScheduleRepository? = null) {
 }
 
 /**
- * Screen 4: Expanded Settings & Themes Screen (Dynamic Color, Light/Dark, Display Toggles, Cache & API)
+ * Read-only system calendar events for one day.
+ * Hidden entirely when READ_CALENDAR permission is not granted (graceful degradation);
+ * the permission is requested once per app session, and a restore card lets the
+ * user grant it later from this screen.
  */
+@Composable
+fun CalendarDayEventsSection(
+    repository: ScheduleRepository,
+    dateStr: String
+) {
+    val context = LocalContext.current
+    var permissionDeniedExplicitly by rememberSaveable { mutableStateOf(false) }
+    var permissionRequestAttempted by rememberSaveable { mutableStateOf(false) }
+
+    val date = try {
+        LocalDate.parse(dateStr)
+    } catch (e: Exception) {
+        return
+    }
+
+    val hasPermission = CalendarEventReader.hasReadPermission(context)
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        permissionRequestAttempted = true
+        if (!granted) permissionDeniedExplicitly = true
+    }
+
+    if (!hasPermission) {
+        // Ask once per session when the section is first shown
+        if (!permissionRequestAttempted) {
+            LaunchedEffect(Unit) {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    permissionLauncher.launch(Manifest.permission.READ_CALENDAR)
+                }
+            }
+        }
+        if (!permissionDeniedExplicitly && !permissionRequestAttempted) return
+        // Permission requested but denied — offer a one-row re-request card
+        ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.padding(12.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp).padding(end = 6.dp)
+                )
+                Text(
+                    text = "События календаря скрыты — разрешение не выдано",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f)
+                )
+                TextButton(onClick = { permissionLauncher.launch(Manifest.permission.READ_CALENDAR) }) {
+                    Text("Разрешить")
+                }
+            }
+        }
+        return
+    }
+
+    val events = remember(dateStr) { CalendarEventReader.getEventsForDay(context, date) }
+    if (events.isEmpty()) return
+
+    OutlinedCard(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    imageVector = Icons.Default.CalendarMonth,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(18.dp).padding(end = 6.dp)
+                )
+                Text(
+                    text = "События календаря (${events.size})",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.tertiary
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            events.take(6).forEach { event ->
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp)
+                ) {
+                    Text(
+                        text = event.timeRangeText(),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(end = 8.dp)
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = event.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1
+                        )
+                        event.calendarName?.let { cal ->
+                            Text(
+                                text = cal,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
+                    }
+                }
+            }
+            if (events.size > 6) {
+                Text(
+                    text = "…и ещё ${events.size - 6}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun NotesScreen(repository: ScheduleRepository) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+
+    var notes by remember { mutableStateOf(repository.getNotes()) }
+    var showEditor by remember { mutableStateOf(false) }
+    var editingNote by remember { mutableStateOf<NoteItem?>(null) }
+
+    fun refresh() {
+        notes = repository.getNotes()
+        NoteAlarmScheduler.scheduleAll(context, repository)
+    }
+
+    Column(
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(16.dp)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                imageVector = Icons.Default.EditNote,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(26.dp).padding(end = 6.dp)
+            )
+            Text(
+                text = "Заметки",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.weight(1f))
+            Button(onClick = {
+                editingNote = null
+                showEditor = true
+            }) {
+                Icon(Icons.Default.EditNote, contentDescription = null, modifier = Modifier.size(18.dp))
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Новая")
+            }
+        }
+        Text(
+            text = "Напоминания хранятся только на устройстве и сработают даже если приложение закрыто.",
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        if (notes.isEmpty()) {
+            Card(
+                modifier = Modifier.fillMaxWidth(),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EditNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text("Заметок пока нет", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                    Text("Нажмите «Новая», чтобы создать напоминание", style = MaterialTheme.typography.bodySmall)
+                }
+            }
+        } else {
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxSize()
+            ) {
+                items(notes) { note ->
+                    NoteItemRow(
+                        note = note,
+                        onToggleDone = {
+                            repository.setNoteDone(note.id, !note.isDone)
+                            refresh()
+                        },
+                        onDelete = {
+                            repository.deleteNote(note.id)
+                            refresh()
+                        },
+                        onEdit = {
+                            editingNote = note
+                            showEditor = true
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    if (showEditor) {
+        NoteEditorDialog(
+            initial = editingNote,
+            onDismiss = { showEditor = false },
+            onSave = { text, noteTime ->
+                scope.launch(Dispatchers.IO) {
+                    val existing = editingNote
+                    if (existing != null) {
+                        repository.updateNote(existing.id, text, noteTime)
+                    } else {
+                        repository.addNote(text, noteTime)
+                    }
+                    refresh()
+                }
+                showEditor = false
+            }
+        )
+    }
+}
+
+@Composable
+fun NoteItemRow(
+    note: NoteItem,
+    onToggleDone: () -> Unit,
+    onDelete: () -> Unit,
+    onEdit: () -> Unit
+) {
+    val isPast = try {
+        java.time.LocalDateTime.parse(note.noteTime)
+            .atZone(java.time.ZoneId.systemDefault())
+            .toInstant()
+            .toEpochMilli() <= System.currentTimeMillis()
+    } catch (e: Exception) { false }
+
+    val displayTime = try {
+        val dt = java.time.LocalDateTime.parse(note.noteTime)
+        dt.format(DateTimeFormatter.ofPattern("d MMM • HH:mm"))
+    } catch (e: Exception) { note.noteTime }
+
+    OutlinedCard(
+        modifier = Modifier.fillMaxWidth(),
+        colors = if (note.isDone || isPast) {
+            CardDefaults.outlinedCardColors(
+                containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+            )
+        } else {
+            CardDefaults.outlinedCardColors()
+        }
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable { onEdit() }
+                .padding(horizontal = 10.dp, vertical = 8.dp)
+        ) {
+            Checkbox(checked = note.isDone, onCheckedChange = { onToggleDone() })
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = note.text,
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.SemiBold,
+                    textDecoration = if (note.isDone) TextDecoration.LineThrough else null,
+                    maxLines = 2
+                )
+                Text(
+                    text = displayTime + if (isPast && !note.isDone) " (уже прошло)" else "",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+            IconButton(onClick = onDelete) {
+                Icon(
+                    imageVector = Icons.Default.DeleteOutline,
+                    contentDescription = "Удалить заметку",
+                    tint = MaterialTheme.colorScheme.error
+                )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NoteEditorDialog(
+    initial: NoteItem?,
+    onDismiss: () -> Unit,
+    onSave: (text: String, noteTime: String) -> Unit
+) {
+    var text by remember { mutableStateOf(initial?.text ?: "") }
+    var selectedDate by remember {
+        mutableStateOf(
+            initial?.let { n ->
+                try { java.time.LocalDateTime.parse(n.noteTime).toLocalDate() } catch (e: Exception) { null }
+            } ?: LocalDate.now()
+        )
+    }
+    var selectedTime by remember {
+        mutableStateOf(
+            initial?.let { n ->
+                try { java.time.LocalDateTime.parse(n.noteTime).toLocalTime() } catch (e: Exception) { null }
+            } ?: LocalTime.of(12, 0)
+        )
+    }
+    var showDatePicker by remember { mutableStateOf(false) }
+    var showTimePicker by remember { mutableStateOf(false) }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(if (initial == null) "Новая заметка" else "Редактировать заметку") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    label = { Text("Текст напоминания") },
+                    placeholder = { Text("например: Отдать курсач") },
+                    modifier = Modifier.fillMaxWidth(),
+                    minLines = 2
+                )
+
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedButton(
+                        onClick = { showDatePicker = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(selectedDate.format(DateTimeFormatter.ofPattern("dd.MM.yyyy")))
+                    }
+                    OutlinedButton(
+                        onClick = { showTimePicker = true },
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text(selectedTime.format(DateTimeFormatter.ofPattern("HH:mm")))
+                    }
+                }
+
+                if (text.isNotBlank()) {
+                    Text(
+                        text = "Напоминание придёт ${selectedDate.format(DateTimeFormatter.ofPattern("dd.MM"))} в ${selectedTime.format(DateTimeFormatter.ofPattern("HH:mm"))}",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = text.isNotBlank(),
+                onClick = { onSave(text.trim(), java.time.LocalDateTime.of(selectedDate, selectedTime).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)) }
+            ) {
+                Text("Сохранить")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Отмена") }
+        }
+    )
+
+    if (showDatePicker) {
+        val datePickerState = rememberDatePickerState(
+            initialSelectedDateMillis = selectedDate.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli()
+        )
+        DatePickerDialog(
+            onDismissRequest = { showDatePicker = false },
+            confirmButton = {
+                TextButton(onClick = {
+                    datePickerState.selectedDateMillis?.let { millis ->
+                        selectedDate = Instant.ofEpochMilli(millis).atZone(ZoneId.systemDefault()).toLocalDate()
+                    }
+                    showDatePicker = false
+                }) { Text("Выбрать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDatePicker = false }) { Text("Отмена") }
+            }
+        ) {
+            DatePicker(state = datePickerState)
+        }
+    }
+
+    if (showTimePicker) {
+        val timePickerState = rememberTimePickerState(
+            initialHour = selectedTime.hour,
+            initialMinute = selectedTime.minute,
+            is24Hour = true
+        )
+        AlertDialog(
+            onDismissRequest = { showTimePicker = false },
+            title = { Text("Время напоминания") },
+            text = {
+                Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                    TimePicker(state = timePickerState, layoutType = TimePickerLayoutType.Vertical)
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    selectedTime = LocalTime.of(timePickerState.hour, timePickerState.minute)
+                    showTimePicker = false
+                }) { Text("Выбрать") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showTimePicker = false }) { Text("Отмена") }
+            }
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
@@ -2450,6 +2948,78 @@ fun SettingsScreen(
             }
         }
 
+        // Section 2.5: Tracked (favourite) subjects — drive the schedule filter
+        item {
+            ElevatedCard(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Default.Star,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.padding(end = 8.dp)
+                        )
+                        Text(
+                            text = "Отслеживаемые предметы",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+
+                    Text(
+                        text = "Отмечайте предметы звёздочкой в расписании — в приложении и на виджете будут показываться только они. Если список пуст, показывается всё расписание.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    val trackedNow = repository.getTrackedSubjects()
+                    if (trackedNow.isEmpty()) {
+                        Text(
+                            text = "Источник фильтра пуст: показываются все предметы.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.tertiary
+                        )
+                    } else {
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            trackedNow.forEach { subj ->
+                                InputChip(
+                                    selected = false,
+                                    onClick = { },
+                                    label = { Text(subj, maxLines = 1) },
+                                    trailingIcon = {
+                                        Icon(
+                                            imageVector = Icons.Default.DeleteOutline,
+                                            contentDescription = "Убрать $subj",
+                                            tint = MaterialTheme.colorScheme.error,
+                                            modifier = Modifier
+                                                .size(18.dp)
+                                                .clickable {
+                                                    repository.removeTrackedSubject(subj)
+                                                    scope.launch { M3GlanceWidget.syncWidgetData(context, repository.getSelectedQuery(), repository.getIsTeacherMode()) }
+                                                }
+                                        )
+                                    }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(6.dp))
+                        TextButton(onClick = {
+                            scope.launch {
+                                repository.clearTrackedSubjects()
+                                M3GlanceWidget.syncWidgetData(context, repository.getSelectedQuery(), repository.getIsTeacherMode())
+                            }
+                        }) {
+                            Text("Очистить все")
+                        }
+                    }
+                }
+            }
+        }
+
         // Section 3: Notifications
         item {
             ElevatedCard(modifier = Modifier.fillMaxWidth()) {
@@ -2487,6 +3057,8 @@ fun SettingsScreen(
                                     requestNotificationPermission()
                                 }
                                 WorkManagerScheduler.scheduleDailySync(context)
+                                // Exact daily alarm at notify_daily_time (fixes drifting digest)
+                                DigestAlarmScheduler.schedule(context)
                             }
                         )
                     }
@@ -2501,6 +3073,7 @@ fun SettingsScreen(
                                     onClick = {
                                         notifyDailyTime = timeStr
                                         repository.setNotifyDailyTime(timeStr)
+                                        DigestAlarmScheduler.schedule(context)
                                     },
                                     label = { Text(timeStr) }
                                 )

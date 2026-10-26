@@ -5,6 +5,12 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Read-only system calendar integration -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+    <!-- SCHEDULE_EXACT_ALARM is declared so devices running Android < 14 grant it
+         at install time; Android 14+ also treats USE_EXACT_ALARM-less apps of this
+         type via user grant in Settings. We degrade to inexact alarms when denied. -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
 
     <application
         android:allowBackup="true"
@@ -29,6 +35,26 @@
         <receiver
             android:name=".notification.LessonAlarmReceiver"
             android:exported="false" />
+
+        <!-- Notes (client-local reminders) -->
+        <receiver
+            android:name=".notification.NoteAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Daily digest at notify_daily_time -->
+        <receiver
+            android:name=".notification.DigestAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Re-arms exact alarms after reboot -->
+        <receiver
+            android:name=".notification.BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
 
         <!-- Glance AppWidget Receiver -->
         <receiver

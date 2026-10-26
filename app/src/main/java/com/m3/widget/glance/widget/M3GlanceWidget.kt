@@ -114,12 +114,12 @@ class M3GlanceWidget : GlanceAppWidget() {
 
             val cached = repository.getGroupedLessons(screen, targetName, dateStr)
             if (cached != null) {
-                return repository.filterLessonsBySubgroup(cached, repository.getActiveSubgroup())
+                return repository.applyScheduleFilters(cached, screen)
             }
 
             repository.fetchAndStoreScheduleFor3Days(screen, targetName, today)
             val fresh = repository.getGroupedLessons(screen, targetName, dateStr) ?: emptyList()
-            return repository.filterLessonsBySubgroup(fresh, repository.getActiveSubgroup())
+            return repository.applyScheduleFilters(fresh, screen)
         }
 
         suspend fun refreshCurrentWidget(
@@ -144,7 +144,7 @@ class M3GlanceWidget : GlanceAppWidget() {
 
             val targetDateStr = today.plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val lessons = repository.getGroupedLessons(screen, targetName, targetDateStr) ?: emptyList()
-            val filteredLessons = repository.filterLessonsBySubgroup(lessons, repository.getActiveSubgroup())
+            val filteredLessons = repository.applyScheduleFilters(lessons, screen)
             val jsonStr = json.encodeToString(filteredLessons)
 
             updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { p ->
@@ -176,7 +176,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                 val dayOffset = (prefs[KEY_DAY_OFFSET] ?: 0).coerceIn(0, 2)
                 val targetDateStr = today.plusDays(dayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
                 val lessons = repository.getGroupedLessons(screen, targetName, targetDateStr) ?: emptyList()
-                val filteredLessons = repository.filterLessonsBySubgroup(lessons, repository.getActiveSubgroup())
+                val filteredLessons = repository.applyScheduleFilters(lessons, screen)
                 val jsonStr = json.encodeToString(filteredLessons)
 
                 updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { p ->
@@ -216,7 +216,7 @@ class M3GlanceWidget : GlanceAppWidget() {
             val cached = repository.getGroupedLessons(screen, targetName, targetDate)
 
             if (cached != null) {
-                val filtered = repository.filterLessonsBySubgroup(cached, repository.getActiveSubgroup())
+                val filtered = repository.applyScheduleFilters(cached, screen)
                 val jsonStr = json.encodeToString(filtered)
                 updateAppWidgetState(context, PreferencesGlanceStateDefinition, id) { p ->
                     p.toMutablePreferences().apply {
@@ -345,6 +345,9 @@ class M3GlanceWidget : GlanceAppWidget() {
 
             // LESSONS LIST
             if (lessons.isEmpty()) {
+                // Distinguish "free day" from "everything filtered out by tracked subjects"
+                val repository = ScheduleRepository(context)
+                val trackedActive = screen != "TEACHER" && repository.getTrackedSubjects().isNotEmpty()
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -357,7 +360,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = "🎉 Занятий нет",
+                            text = if (trackedActive) "📭 Не отслеживается" else "🎉 Занятий нет",
                             style = TextStyle(
                                 color = GlanceTheme.colors.onSurface,
                                 fontSize = 12.sp,
@@ -365,7 +368,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                             )
                         )
                         Text(
-                            text = "Свободный день",
+                            text = if (trackedActive) "Нет отслеживаемых предметов сегодня" else "Свободный день",
                             style = TextStyle(
                                 color = GlanceTheme.colors.onSurfaceVariant,
                                 fontSize = 9.sp
@@ -654,7 +657,7 @@ class SelectDayAction : ActionCallback {
         val cachedLessons = repository.getGroupedLessons(screen, targetName, targetDate)
 
         if (cachedLessons != null) {
-            val filteredLessons = repository.filterLessonsBySubgroup(cachedLessons, repository.getActiveSubgroup())
+            val filteredLessons = repository.applyScheduleFilters(cachedLessons, screen)
             val jsonStr = Json.encodeToString(filteredLessons)
             updateAppWidgetState(context, PreferencesGlanceStateDefinition, glanceId) { p ->
                 p.toMutablePreferences().apply {
