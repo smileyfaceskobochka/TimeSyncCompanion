@@ -402,8 +402,9 @@ class ScheduleRepository(private val context: Context) {
     /**
      * Single composition point for widget/app schedule filtering:
      *  1. subgroup filter (existing behaviour, order preserved)
-     *  2. tracked (favourite) subjects filter — applies only when the tracking
-     *     list is non-empty AND the screen is STUDENT; when empty shows everything.
+     *  2. tracked (favourite) subjects — pinning only, nothing is hidden: a grouped
+     *     "По выбору" card whose direction is starred shows the pinned subject(s)
+     *     in its title. Applies only when the list is non-empty AND screen is STUDENT.
      */
     fun applyScheduleFilters(lessons: List<GroupedLessonItem>, screen: String = "STUDENT"): List<GroupedLessonItem> {
         val bySubgroup = filterLessonsBySubgroup(lessons, getActiveSubgroup())
@@ -423,23 +424,16 @@ class ScheduleRepository(private val context: Context) {
             return trackedExact.any { t -> clean == t || clean.startsWith(t) || t.startsWith(clean) }
         }
 
-        return lessons.mapNotNull { item ->
+        // Tracking = pinning, not hiding: every пара stays visible. For a grouped
+        // "По выбору" card, restricting the title to the pinned direction(s) only.
+        return lessons.map { item ->
             val candidateDetails = item.details.mapNotNull { it.subject }
-            val candidates = buildList {
-                add(item.subject)
-                addAll(candidateDetails)
-            }
-            // A grouped card ("По выбору") stays visible when any of its directions is tracked
-            if (candidates.none { matches(it) }) return@mapNotNull null
-
             val isShortlist = item.count > 1 || item.details.size > 1
             val wholeTitleMatches = matches(item.subject)
             if (isShortlist && !wholeTitleMatches) {
-                // Track picks specific directions inside the card — show the chosen
-                // subject(s) instead of the generic "По выбору (N напр.)" title.
-                val pinned = candidates.filter { it != item.subject && matches(it) }
+                val pinned = candidateDetails.filter { matches(it) }
                 if (pinned.isNotEmpty()) {
-                    return@mapNotNull item.copy(
+                    return@map item.copy(
                         subject = pinned.joinToString(" • "),
                         secondaryInfo = null
                     )

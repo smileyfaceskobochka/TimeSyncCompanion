@@ -345,9 +345,7 @@ class M3GlanceWidget : GlanceAppWidget() {
 
             // LESSONS LIST
             if (lessons.isEmpty()) {
-                // Distinguish "free day" from "everything filtered out by tracked subjects"
-                val repository = ScheduleRepository(context)
-                val trackedActive = screen != "TEACHER" && repository.getTrackedSubjects().isNotEmpty()
+                // Nothing is hidden anymore (tracking = pinning), so an empty list is a free day
                 Box(
                     modifier = GlanceModifier
                         .fillMaxWidth()
@@ -360,7 +358,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Text(
-                            text = if (trackedActive) "📭 Не отслеживается" else "🎉 Занятий нет",
+                            text = "🎉 Занятий нет",
                             style = TextStyle(
                                 color = GlanceTheme.colors.onSurface,
                                 fontSize = 12.sp,
@@ -368,7 +366,7 @@ class M3GlanceWidget : GlanceAppWidget() {
                             )
                         )
                         Text(
-                            text = if (trackedActive) "Нет отслеживаемых предметов сегодня" else "Свободный день",
+                            text = "Свободный день",
                             style = TextStyle(
                                 color = GlanceTheme.colors.onSurfaceVariant,
                                 fontSize = 9.sp
