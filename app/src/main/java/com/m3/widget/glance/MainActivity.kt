@@ -2059,13 +2059,13 @@ fun NotesScreen(repository: ScheduleRepository) {
         NoteEditorDialog(
             initial = editingNote,
             onDismiss = { showEditor = false },
-            onSave = { text, noteTime ->
+            onSave = { title, text, noteTime ->
                 scope.launch(Dispatchers.IO) {
                     val existing = editingNote
                     if (existing != null) {
-                        repository.updateNote(existing.id, text, noteTime)
+                        repository.updateNote(existing.id, title, text, noteTime)
                     } else {
-                        repository.addNote(text, noteTime)
+                        repository.addNote(title, text, noteTime)
                     }
                     refresh()
                 }
@@ -2114,12 +2114,21 @@ fun NoteItemRow(
             Checkbox(checked = note.isDone, onCheckedChange = { onToggleDone() })
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = note.text,
+                    text = note.title,
                     style = MaterialTheme.typography.bodyMedium,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     textDecoration = if (note.isDone) TextDecoration.LineThrough else null,
                     maxLines = 2
                 )
+                if (note.text.isNotBlank()) {
+                    Text(
+                        text = note.text,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textDecoration = if (note.isDone) TextDecoration.LineThrough else null,
+                        maxLines = 3
+                    )
+                }
                 Text(
                     text = displayTime + if (isPast && !note.isDone) " (уже прошло)" else "",
                     style = MaterialTheme.typography.labelSmall,
@@ -2142,8 +2151,9 @@ fun NoteItemRow(
 fun NoteEditorDialog(
     initial: NoteItem?,
     onDismiss: () -> Unit,
-    onSave: (text: String, noteTime: String) -> Unit
+    onSave: (title: String, text: String, noteTime: String) -> Unit
 ) {
+    var title by remember { mutableStateOf(initial?.title ?: "") }
     var text by remember { mutableStateOf(initial?.text ?: "") }
     var selectedDate by remember {
         mutableStateOf(
@@ -2168,9 +2178,17 @@ fun NoteEditorDialog(
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
+                    value = title,
+                    onValueChange = { title = it },
+                    label = { Text("Название") },
+                    placeholder = { Text("например: Курсач") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
+                OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
-                    label = { Text("Текст напоминания") },
+                    label = { Text("Текст заметки") },
                     placeholder = { Text("например: Отдать курсач") },
                     modifier = Modifier.fillMaxWidth(),
                     minLines = 2
@@ -2194,7 +2212,7 @@ fun NoteEditorDialog(
                     }
                 }
 
-                if (text.isNotBlank()) {
+                if (title.isNotBlank()) {
                     Text(
                         text = "Напоминание придёт ${selectedDate.format(DateTimeFormatter.ofPattern("dd.MM"))} в ${selectedTime.format(DateTimeFormatter.ofPattern("HH:mm"))}",
                         style = MaterialTheme.typography.labelSmall,
@@ -2205,8 +2223,8 @@ fun NoteEditorDialog(
         },
         confirmButton = {
             TextButton(
-                enabled = text.isNotBlank(),
-                onClick = { onSave(text.trim(), java.time.LocalDateTime.of(selectedDate, selectedTime).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)) }
+                enabled = title.isNotBlank() && text.isNotBlank(),
+                onClick = { onSave(title.trim(), text.trim(), java.time.LocalDateTime.of(selectedDate, selectedTime).format(DateTimeFormatter.ISO_LOCAL_DATE_TIME)) }
             ) {
                 Text("Сохранить")
             }

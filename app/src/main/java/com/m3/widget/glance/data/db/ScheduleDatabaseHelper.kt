@@ -20,7 +20,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "timesyncbot_schedule.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
 
         // Table: cached_days (Aggregated schedule day blocks)
         const val TABLE_CACHED_DAYS = "cached_days"
@@ -65,6 +65,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         // Table: notes (Local time-stamped reminders, never synced to the server)
         const val TABLE_NOTES = "notes"
         const val COL_NOTE_ID = "id"
+        const val COL_NOTE_TITLE = "title"
         const val COL_NOTE_TEXT = "text"
         const val COL_NOTE_TIME = "note_time"          // ISO-8601 local "yyyy-MM-dd'T'HH:mm"
         const val COL_NOTE_CREATED_AT = "created_at"   // ISO-8601 local "yyyy-MM-dd'T'HH:mm"
@@ -219,6 +220,11 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
             db.execSQL(createNotesTable)
             db.execSQL(createTrackedSubjectsTable)
+        }
+
+        // v4: notes gain a title column (existing rows get an empty title)
+        if (oldVersion < 4) {
+            db.execSQL("ALTER TABLE $TABLE_NOTES ADD COLUMN $COL_NOTE_TITLE TEXT NOT NULL DEFAULT ''")
         }
     }
 
@@ -500,9 +506,10 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     // ================= Notes Operations (client-local only) =================
 
-    fun addNote(text: String, noteTime: String): Long {
+    fun addNote(title: String, text: String, noteTime: String): Long {
         val db = writableDatabase
         val values = ContentValues().apply {
+            put(COL_NOTE_TITLE, title.trim())
             put(COL_NOTE_TEXT, text.trim())
             put(COL_NOTE_TIME, noteTime)
             put(COL_NOTE_CREATED_AT, java.time.LocalDateTime.now().format(java.time.format.DateTimeFormatter.ISO_LOCAL_DATE_TIME).toString())
@@ -511,9 +518,10 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         return db.insert(TABLE_NOTES, null, values)
     }
 
-    fun updateNote(id: Long, text: String, noteTime: String) {
+    fun updateNote(id: Long, title: String, text: String, noteTime: String) {
         val db = writableDatabase
         val values = ContentValues().apply {
+            put(COL_NOTE_TITLE, title.trim())
             put(COL_NOTE_TEXT, text.trim())
             put(COL_NOTE_TIME, noteTime)
         }
@@ -538,7 +546,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val list = mutableListOf<NoteItem>()
         val cursor = db.query(
             TABLE_NOTES,
-            arrayOf(COL_NOTE_ID, COL_NOTE_TEXT, COL_NOTE_TIME, COL_NOTE_CREATED_AT, COL_NOTE_DONE),
+            arrayOf(COL_NOTE_ID, COL_NOTE_TITLE, COL_NOTE_TEXT, COL_NOTE_TIME, COL_NOTE_CREATED_AT, COL_NOTE_DONE),
             null,
             null,
             null,
@@ -550,10 +558,11 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
                 list.add(
                     NoteItem(
                         id = it.getLong(0),
-                        text = it.getString(1),
-                        noteTime = it.getString(2),
-                        createdAt = it.getString(3) ?: "",
-                        isDone = it.getInt(4) == 1
+                        title = it.getString(1) ?: "",
+                        text = it.getString(2),
+                        noteTime = it.getString(3),
+                        createdAt = it.getString(4) ?: "",
+                        isDone = it.getInt(5) == 1
                     )
                 )
             }

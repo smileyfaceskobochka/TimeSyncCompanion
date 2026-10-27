@@ -9,6 +9,9 @@ import kotlinx.serialization.Serializable
 @Serializable
 data class NoteItem(
     val id: Long = 0,
+    /** Short title shown in the list and as the notification title. */
+    val title: String = "",
+    /** Body text shown under the title / in the notification content. */
     val text: String,
     /** ISO-8601 local timestamp of the reminder, e.g. "2026-10-26T14:30". */
     val noteTime: String,

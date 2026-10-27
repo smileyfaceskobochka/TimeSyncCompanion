@@ -21,6 +21,7 @@ class NoteAlarmReceiver : BroadcastReceiver() {
         ScheduleNotificationManager.showNoteNotification(
             context = context,
             noteId = note.id,
+            title = note.title,
             text = note.text
         )
     }

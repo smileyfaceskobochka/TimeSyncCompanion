@@ -478,9 +478,9 @@ class ScheduleRepository(private val context: Context) {
 
     fun getNotes(): List<NoteItem> = dbHelper.getNotes()
 
-    fun addNote(text: String, noteTime: String): Long = dbHelper.addNote(text, noteTime)
+    fun addNote(title: String, text: String, noteTime: String): Long = dbHelper.addNote(title, text, noteTime)
 
-    fun updateNote(id: Long, text: String, noteTime: String) = dbHelper.updateNote(id, text, noteTime)
+    fun updateNote(id: Long, title: String, text: String, noteTime: String) = dbHelper.updateNote(id, title, text, noteTime)
 
     fun setNoteDone(id: Long, done: Boolean) = dbHelper.setNoteDone(id, done)
 

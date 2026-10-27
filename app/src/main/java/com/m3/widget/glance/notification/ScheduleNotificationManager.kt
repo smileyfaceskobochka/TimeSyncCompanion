@@ -193,6 +193,7 @@ object ScheduleNotificationManager {
     fun showNoteNotification(
         context: Context,
         noteId: Long,
+        title: String,
         text: String
     ) {
         initChannels(context)
@@ -209,7 +210,7 @@ object ScheduleNotificationManager {
 
         val builder = NotificationCompat.Builder(context, CHANNEL_NOTES)
             .setSmallIcon(R.drawable.ic_school)
-            .setContentTitle("📝 Заметка")
+            .setContentTitle(title.ifBlank { "📝 Заметка" })
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
