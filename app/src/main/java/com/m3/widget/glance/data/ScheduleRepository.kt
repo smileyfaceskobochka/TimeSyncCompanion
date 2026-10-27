@@ -418,18 +418,35 @@ class ScheduleRepository(private val context: Context) {
         if (screen != "STUDENT" || tracked.isEmpty()) return lessons
 
         val trackedExact = tracked.map { it.trim().lowercase() }.toSet()
-        val filtered = lessons.filter { item ->
+        fun matches(subj: String): Boolean {
+            val clean = subj.trim().lowercase()
+            return trackedExact.any { t -> clean == t || clean.startsWith(t) || t.startsWith(clean) }
+        }
+
+        return lessons.mapNotNull { item ->
+            val candidateDetails = item.details.mapNotNull { it.subject }
             val candidates = buildList {
                 add(item.subject)
-                item.details.forEach { d -> d.subject?.let { add(it) } }
+                addAll(candidateDetails)
             }
             // A grouped card ("По выбору") stays visible when any of its directions is tracked
-            candidates.any { subj ->
-                val clean = subj.trim().lowercase()
-                trackedExact.any { t -> clean == t || clean.startsWith(t) || t.startsWith(clean) }
+            if (candidates.none { matches(it) }) return@mapNotNull null
+
+            val isShortlist = item.count > 1 || item.details.size > 1
+            val wholeTitleMatches = matches(item.subject)
+            if (isShortlist && !wholeTitleMatches) {
+                // Track picks specific directions inside the card — show the chosen
+                // subject(s) instead of the generic "По выбору (N напр.)" title.
+                val pinned = candidates.filter { it != item.subject && matches(it) }
+                if (pinned.isNotEmpty()) {
+                    return@mapNotNull item.copy(
+                        subject = pinned.joinToString(" • "),
+                        secondaryInfo = null
+                    )
+                }
             }
+            item
         }
-        return filtered
     }
 
     // ================= Tracked Subjects =================

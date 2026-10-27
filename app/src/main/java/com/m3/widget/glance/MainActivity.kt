@@ -1062,6 +1062,7 @@ fun DayScheduleList(
                     isOngoing = (item.id == activeLessonId),
                     minutesLeft = minutesLeft,
                     isTracked = trackedSubjects?.any { it.equals(item.subject.trim(), ignoreCase = true) } ?: false,
+                    trackedSubjects = trackedSubjects,
                     onToggleTracked = onToggleTracked,
                     onToggleExpand = onToggleExpand
                 )
@@ -1077,6 +1078,7 @@ fun LessonItemRowView(
     isOngoing: Boolean = false,
     minutesLeft: Long = 0,
     isTracked: Boolean = false,
+    trackedSubjects: Set<String>? = null,
     onToggleTracked: ((String) -> Unit)? = null,
     onToggleExpand: (String) -> Unit
 ) {
@@ -1205,6 +1207,8 @@ fun LessonItemRowView(
                         ) {
                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
                                 val trackTitle = detail.subject ?: detail.subgroup ?: detail.teacher ?: "Занятие"
+                                val detailTracked = detail.subject != null &&
+                                    (trackedSubjects?.any { it.equals(detail.subject!!.trim(), ignoreCase = true) } ?: false)
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Icon(
                                         imageVector = Icons.Default.AltRoute,
@@ -1215,8 +1219,23 @@ fun LessonItemRowView(
                                     Text(
                                         text = trackTitle,
                                         style = MaterialTheme.typography.bodySmall,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.weight(1f)
                                     )
+                                    // Track / untrack this specific direction (student screen only)
+                                    if (onToggleTracked != null && detail.subject != null) {
+                                        IconButton(
+                                            onClick = { onToggleTracked(detail.subject) },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (detailTracked) Icons.Default.Star else Icons.Default.StarBorder,
+                                                contentDescription = if (detailTracked) "Не отслеживать предмет" else "Отслеживать предмет",
+                                                tint = if (detailTracked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                    }
                                 }
                                 val detailMeta = listOfNotNull(
                                     detail.classType,
