@@ -998,7 +998,7 @@ fun ScheduleScreen(
                                                     isExpanded = expandedLessonSet.contains(item.id),
                                                     isOngoing = (dateStr == todayDateStr && item.id == currentLessonStatus.activeLesson?.id),
                                                     minutesLeft = currentLessonStatus.minutesLeft,
-                                                    isTracked = trackedSubjectsState.any { it.equals(item.subject.trim(), ignoreCase = true) },
+                                                    trackedSubjects = trackedSubjectsState,
                                                     onToggleTracked = if (!isTeacher) { subject -> toggleTrackedSubject(subject) } else null,
                                                     onToggleExpand = { id ->
                                                         expandedLessonSet = if (expandedLessonSet.contains(id)) expandedLessonSet - id else expandedLessonSet + id
@@ -1061,7 +1061,6 @@ fun DayScheduleList(
                     isExpanded = expandedLessonSet.contains(item.id),
                     isOngoing = (item.id == activeLessonId),
                     minutesLeft = minutesLeft,
-                    isTracked = trackedSubjects?.any { it.equals(item.subject.trim(), ignoreCase = true) } ?: false,
                     trackedSubjects = trackedSubjects,
                     onToggleTracked = onToggleTracked,
                     onToggleExpand = onToggleExpand
@@ -1077,7 +1076,6 @@ fun LessonItemRowView(
     isExpanded: Boolean,
     isOngoing: Boolean = false,
     minutesLeft: Long = 0,
-    isTracked: Boolean = false,
     trackedSubjects: Set<String>? = null,
     onToggleTracked: ((String) -> Unit)? = null,
     onToggleExpand: (String) -> Unit
@@ -1125,21 +1123,6 @@ fun LessonItemRowView(
                 }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                // Track / untrack subject star (only wired on the student screen)
-                if (onToggleTracked != null) {
-                    IconButton(
-                        onClick = { onToggleTracked(item.subject) },
-                        modifier = Modifier.padding(end = 2.dp)
-                    ) {
-                        Icon(
-                            imageVector = if (isTracked) Icons.Default.Star else Icons.Default.StarBorder,
-                            contentDescription = if (isTracked) "Не отслеживать предмет" else "Отслеживать предмет",
-                            tint = if (isTracked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                }
-
                 // Pair badge
                 Card(
                     colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
