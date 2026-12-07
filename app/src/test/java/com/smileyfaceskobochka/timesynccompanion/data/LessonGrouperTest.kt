@@ -7,7 +7,8 @@ import org.junit.Test
 
 /**
  * Behaviour lock for [LessonGrouper]: the grouping logic extracted from
- * ScheduleRepository must behave exactly as before the move.
+ * ScheduleRepository must behave exactly as before the move, while subject/teacher
+ * cleanup also recovers teacher initials encoded in the subject line.
  */
 class LessonGrouperTest {
 
@@ -33,18 +34,48 @@ class LessonGrouperTest {
         assertNull(teacher)
     }
 
-    // Current behaviour lock: without an explicit teacher the trailing initials are NOT
-    // extracted, because trimEnd('"', ' ', '.') strips the final '.' the regex needs.
-    // Preserved verbatim by the extraction; fixing it is out of scope for this refactor.
     @Test
-    fun cleanSubject_without_explicit_teacher_keeps_subject_unchanged() {
+    fun cleanSubject_extracts_trailing_initials() {
         val (subject, teacher) = LessonGrouper.cleanSubjectAndTeacher(
             rawSubject = "Математика Иванов И.И.",
             rawTeacher = null
         )
 
-        assertEquals("Математика Иванов И.И", subject)
+        assertEquals("Иванов И.И.", teacher)
+        assertEquals("Математика", subject)
+    }
+
+    @Test
+    fun cleanSubject_extracts_spaced_initials() {
+        val (subject, teacher) = LessonGrouper.cleanSubjectAndTeacher(
+            rawSubject = "Физика Петров И. И.",
+            rawTeacher = null
+        )
+
+        assertEquals("Петров И. И.", teacher)
+        assertEquals("Физика", subject)
+    }
+
+    @Test
+    fun cleanSubject_without_teacher_returns_null_teacher() {
+        val (subject, teacher) = LessonGrouper.cleanSubjectAndTeacher(
+            rawSubject = "Математика",
+            rawTeacher = null
+        )
+
+        assertEquals("Математика", subject)
         assertNull(teacher)
+    }
+
+    @Test
+    fun cleanSubject_keeps_trailing_quote_cleanup() {
+        val (subject, teacher) = LessonGrouper.cleanSubjectAndTeacher(
+            rawSubject = "Математика \"Иванов И.И.\"",
+            rawTeacher = null
+        )
+
+        assertEquals("Иванов И.И.", teacher)
+        assertEquals("Математика", subject)
     }
 
     @Test

@@ -9,10 +9,13 @@ package com.smileyfaceskobochka.timesynccompanion.data
 object LessonGrouper {
 
     fun cleanSubjectAndTeacher(rawSubject: String, rawTeacher: String?): Pair<String, String?> {
-        val cleanSubj = rawSubject.trim().trimEnd('"', ' ', '.')
         if (!rawTeacher.isNullOrBlank()) {
-            return cleanSubj to rawTeacher.trim()
+            return rawSubject.trim().trimEnd('"', ' ', '.') to rawTeacher.trim()
         }
+        // Quotes are presentation noise and can sit between the subject and the initials,
+        // while the final dot belongs to those initials and must survive until the regex
+        // below has had a chance to read it.
+        val cleanSubj = rawSubject.replace("\"", "").trim()
         val teacherRegex = Regex("""\s+([А-ЯЁ][а-яё]+(?:-[А-ЯЁ][а-яё]+)?\s+[А-ЯЁ]\.(?:\s?[А-ЯЁ]\.)?)\s*"?$""")
         val match = teacherRegex.find(cleanSubj)
         return if (match != null) {
@@ -20,7 +23,7 @@ object LessonGrouper {
             val subject = cleanSubj.substring(0, match.range.first).trim().trimEnd('"', ' ', '.')
             subject to teacher
         } else {
-            cleanSubj to null
+            cleanSubj.trimEnd('"', ' ', '.') to null
         }
     }
 
