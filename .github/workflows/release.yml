@@ -75,7 +75,8 @@ jobs:
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             args+=(--prerelease)
           fi
+          ASSET="TimeSyncCompanion-${VERSION_NAME}.apk"
+          cp app/build/outputs/apk/release/app-release.apk "$ASSET"
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
-            || gh release create "$GITHUB_REF_NAME" \
-              app/build/outputs/apk/release/app-release.apk \
+            || gh release create "$GITHUB_REF_NAME" "$ASSET" \
               --notes-file release-notes.md "${args[@]}"
