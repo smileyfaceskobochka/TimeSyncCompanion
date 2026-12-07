@@ -9,8 +9,7 @@ phone, including a home-screen widget and local reminders.
 - Version: `1.2.2` (`versionCode` 5)
 - Min SDK 26, compile/target SDK 35, Kotlin 2.1.10, AGP 8.8.2, Gradle 8.11.1, JDK 21
 
-The UI text is Russian; this document is English, matching the code and the rest of the
-repository's technical documentation.
+The UI text is Russian; this document is English, matching the code.
 
 ## What it is
 
@@ -185,9 +184,9 @@ The C++ sources under `app/src/main/cpp` belong to the old scaffold and are not 
 
 ## Release
 
-Releases are tag-driven: pushing a tag matching `v*` builds `:app:assembleRelease` and
-attaches the signed `app-release.apk` to a GitHub Release. The release build type is signed
-with `app/release.keystore`.
+The repository's release workflow will be tag-driven once it is added: pushing a tag
+matching `v*` will build `:app:assembleRelease` and attach the signed `app-release.apk` to
+a GitHub Release. The release build type is signed with `app/release.keystore`.
 
 ## Permissions
 
