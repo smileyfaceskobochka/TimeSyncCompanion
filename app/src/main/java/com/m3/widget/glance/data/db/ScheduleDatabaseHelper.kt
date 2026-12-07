@@ -20,7 +20,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
 
     companion object {
         const val DATABASE_NAME = "timesyncbot_schedule.db"
-        const val DATABASE_VERSION = 4
+        const val DATABASE_VERSION = 5
 
         // Table: cached_days (Aggregated schedule day blocks)
         const val TABLE_CACHED_DAYS = "cached_days"
@@ -139,6 +139,7 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         val createNotesTable = """
             CREATE TABLE IF NOT EXISTS $TABLE_NOTES (
                 $COL_NOTE_ID INTEGER PRIMARY KEY AUTOINCREMENT,
+                $COL_NOTE_TITLE TEXT NOT NULL DEFAULT '',
                 $COL_NOTE_TEXT TEXT NOT NULL,
                 $COL_NOTE_TIME TEXT NOT NULL,
                 $COL_NOTE_CREATED_AT TEXT NOT NULL,
@@ -225,6 +226,31 @@ class ScheduleDatabaseHelper(context: Context) : SQLiteOpenHelper(
         // v4: notes gain a title column (existing rows get an empty title)
         if (oldVersion < 4) {
             db.execSQL("ALTER TABLE $TABLE_NOTES ADD COLUMN $COL_NOTE_TITLE TEXT NOT NULL DEFAULT ''")
+        }
+
+        // v5: repair installs where v4's onCreate produced a notes table without the title column
+        if (oldVersion < 5) {
+            addColumnIfMissing(db, TABLE_NOTES, COL_NOTE_TITLE, "TEXT NOT NULL DEFAULT ''")
+        }
+    }
+
+    /**
+     * Adds a column to an existing table when it is absent.
+     * SQLite has no portable "ADD COLUMN IF NOT EXISTS", so the schema is inspected first.
+     */
+    private fun addColumnIfMissing(db: SQLiteDatabase, table: String, column: String, definition: String) {
+        var exists = false
+        db.rawQuery("PRAGMA table_info($table)", null).use { cursor ->
+            val nameIndex = cursor.getColumnIndex("name")
+            while (cursor.moveToNext()) {
+                if (nameIndex >= 0 && cursor.getString(nameIndex) == column) {
+                    exists = true
+                    break
+                }
+            }
+        }
+        if (!exists) {
+            db.execSQL("ALTER TABLE $table ADD COLUMN $column $definition")
         }
     }
 
