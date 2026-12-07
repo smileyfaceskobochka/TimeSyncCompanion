@@ -1,213 +1,238 @@
+[English version](README-EN.md)
+
 # TimeSync Companion
 
-Android companion app for **TimeSyncBot**. It reads the bot's public schedule API and
-keeps the timetable, free classrooms, group meetings and personal notes available on the
-phone, including a home-screen widget and local reminders.
+Android-приложение-компаньон для **TimeSyncBot**. Оно читает публичный API расписания бота
+и держит расписание, свободные аудитории, встречи групп и личные заметки под рукой на
+телефоне, включая виджет на главном экране и локальные напоминания.
 
-- Application ID / Kotlin package: `com.smileyfaceskobochka.timesynccompanion`
-- Widget class: `TimeSyncCompanionWidget`
-- Version: `1.2.2` (`versionCode` 5)
+- Application ID / Kotlin-пакет: `com.smileyfaceskobochka.timesynccompanion`
+- Класс виджета: `TimeSyncCompanionWidget`
+- Версия: `1.2.2` (`versionCode` 5)
 - Min SDK 26, compile/target SDK 35, Kotlin 2.1.10, AGP 8.8.2, Gradle 8.11.1, JDK 21
 
-The UI text is Russian; this document is English, matching the code.
+Текст интерфейса русский; этот документ тоже русский и описывает тот же код.
 
-## What it is
+## Что это
 
-- Student and teacher schedules from the TimeSyncBot API, cached in local SQLite.
-- Free-classroom lookup for a building, day and lesson pair.
-- Common free windows ("meetings") for two or more student groups.
-- Local notes with date/time reminders that fire even when the app is closed.
-- A Jetpack Glance home-screen widget for today/tomorrow/the day after tomorrow.
-- AlarmManager-based reminders: a daily digest, pre-lesson alerts and note reminders. The
-  digest and note alarms are exact when the OS grants `SCHEDULE_EXACT_ALARM`; pre-lesson
-  alerts use an inexact idle-safe alarm.
+- Расписание студентов и преподавателей из API TimeSyncBot с кэшем в локальном SQLite.
+- Поиск свободных аудиторий для корпуса, дня и пары.
+- Общие свободные окна («встречи») для двух и более студенческих групп.
+- Локальные заметки с напоминаниями по дате и времени, которые срабатывают даже при
+  закрытом приложении.
+- Виджет Jetpack Glance на главном экране для сегодня, завтра и послезавтра.
+- Напоминания на AlarmManager: утренняя сводка, оповещения перед парой и напоминания о
+  заметках. Сводка и заметки используют точные будильники, если ОС разрешает
+  `SCHEDULE_EXACT_ALARM`; оповещения перед парой используют неточный будильник,
+  безопасный при простое.
 
-## Screens
+## Экраны
 
-The bottom navigation has five destinations (`NavigationScreen` in `MainActivity.kt`).
+В нижней навигации пять разделов (`NavigationScreen` в `MainActivity.kt`).
 
-### Schedule
+### Расписание
 
-- Student/teacher toggle (`Студент` / `Преподаватель`); the two modes keep separate
-  targets and separate favourites.
-- Target search with debounced autocomplete from `searchGroups` / `searchTeachers`.
-- Period tabs: `3 дня`, `Неделя`, `След. неделя`; the last chosen period is stored in
-  `user_settings` (`default_period_mode`).
-- In the 3-day view, day chips for `Сегодня`, `Завтра`, `Послезавтра`.
-- Subgroup filter `Все` / `1 подгр.` / `2 подгр.`, available in student mode only and
-  persisted as `active_subgroup`.
-- Tracked-subject pinning: starring a subject stores it in `tracked_subjects`. Tracking
-  is pinning, not hiding: every pair stays visible, and for a grouped `По выбору` card
-  the pinned subject(s) become the card title. This applies to student mode only; teacher
-  schedules ignore tracked subjects.
-- Favourite groups and teachers, stored per direction in `favorites`, with a quick-switch
-  chip row.
-- Pull-to-refresh forces a network fetch for the selected period (3 days or week); a normal
-  load reads SQLite first and fetches only when the cached days are absent.
+- Переключатель «Студент» / «Преподаватель» (`Студент` / `Преподаватель`); режимы хранят
+  отдельные цели и отдельные избранные.
+- Поиск цели с автодополнением и задержкой из `searchGroups` / `searchTeachers`.
+- Вкладки периода: `3 дня`, `Неделя`, `След. неделя`; последний выбранный период
+  сохраняется в `user_settings` (`default_period_mode`).
+- В режиме трёх дней — чипы `Сегодня`, `Завтра`, `Послезавтра`.
+- Фильтр подгрупп `Все` / `1 подгр.` / `2 подгр.`, доступен только в режиме студента и
+  сохраняется как `active_subgroup`.
+- Закрепление отслеживаемого предмета: звезда сохраняет предмет в `tracked_subjects`.
+  Отслеживание — это закрепление, а не скрытие: все пары остаются видимыми, а в
+  сгруппированной карточке `По выбору` закреплённые предметы становятся заголовком.
+  Работает только в режиме студента; расписание преподавателя отслеживаемые предметы
+  игнорирует.
+- Избранные группы и преподаватели хранятся по направлениям в `favorites` и доступны
+  строкой чипов для быстрого переключения.
+- Свайп вниз принудительно запрашивает сеть для выбранного периода (3 дня или неделя);
+  обычная загрузка сначала читает SQLite и идёт в сеть только при отсутствии кэша.
 
-### Occupancy
+### Занятость
 
-Building selector, date selector (`Сегодня` / `Завтра`) and lesson-pair selector. Uses
-`GET /occupancy/buildings` and `GET /occupancy/free-rooms`; on API failure the building
-list falls back to the known VyatSU buildings.
+Выбор корпуса, даты (`Сегодня` / `Завтра`) и пары. Используются
+`GET /occupancy/buildings` и `GET /occupancy/free-rooms`; при ошибке API список корпусов
+берётся из известных корпусов ВятГУ.
 
-### Meetings
+### Встречи
 
-Two group fields with autocomplete, a date picker, and `GET /meetings/free-slots` to show
-the pairs in which none of the selected groups has class. The server requires at least two
-groups.
+Два поля групп с автодополнением, выбор даты и `GET /meetings/free-slots`, который
+показывает пары, свободные у всех выбранных групп. Сервер требует минимум две группы.
 
-### Notes
+### Заметки
 
-Client-local notes with a separate bold title and body, a note date/time, and a done
-state. Each future, unfinished note is scheduled as an alarm keyed by its database id;
-notes are never uploaded.
+Локальные заметки с отдельным жирным заголовком и текстом, датой и временем заметки и
+отметкой о выполнении. Каждая будущая невыполненная заметка ставится будильником по id в
+базе данных; заметки никогда не выгружаются.
 
-### Settings
+### Настройки
 
-- Default period, subgroup, and visibility switches for teachers, building and window
-  information (`show_teachers`, `show_building`, `show_windows`).
-- Theme mode and Material You dynamic colour.
-- API base URL with a `GET /health` connectivity check, plus cache summary and cache
-  clearing.
-- Notification switches and times, a notification-permission request, and a test
-  notification.
+- Период по умолчанию, подгруппа и переключатели видимости преподавателей, корпуса и
+  информации об окнах (`show_teachers`, `show_building`, `show_windows`).
+- Тема и динамический цвет Material You.
+- Базовый URL API с проверкой связи `GET /health`, сводка кэша и его очистка.
+- Переключатели и время уведомлений, запрос разрешения на уведомления и тестовое
+  уведомление.
 
-## Widget
+## Виджет
 
-`TimeSyncCompanionWidget` is a Glance widget with responsive 2x2, 4x2 and 4x4 layouts.
+`TimeSyncCompanionWidget` — виджет Glance с адаптивными раскладками 2x2, 4x2 и 4x4.
 
-- Segmented day tabs select today, tomorrow or the day after tomorrow (`KEY_DAY_OFFSET`).
-- The header shows the tracked group or teacher and opens `MainActivity`; the refresh
-  button (`RefreshWidgetAction`) re-fetches from the API into SQLite.
-- Each widget tracks one target at a time, but student and teacher targets are stored and
-  refreshed separately ("per-direction" tracking). The daily worker syncs every group and
-  teacher referenced by a placed widget, plus the defaults.
-- Data is rendered from `KEY_LESSONS_CACHE` in widget preferences, so switching days is
-  instant when the day is already cached.
+- Сегментированные вкладки дней выбирают сегодня, завтра или послезавтра
+  (`KEY_DAY_OFFSET`).
+- Заголовок показывает отслеживаемую группу или преподавателя и открывает
+  `MainActivity`; кнопка обновления (`RefreshWidgetAction`) заново запрашивает API и
+  сохраняет данные в SQLite.
+- Каждый виджет отслеживает одну цель, но цели студента и преподавателя хранятся и
+  обновляются отдельно («по направлениям»). Ежедневный worker синхронизирует все группы и
+  преподавателей, на которых ссылаются размещённые виджеты, а также значения по
+  умолчанию.
+- Данные отрисовываются из `KEY_LESSONS_CACHE` в настройках виджета, поэтому переключение
+  дней мгновенное, если день уже в кэше.
 
-Glance state keys:
+Ключи состояния Glance:
 
-| Constant | Preference key | Meaning |
+| Константа | Ключ настроек | Значение |
 | --- | --- | --- |
-| `KEY_SCREEN` | `widget_screen` | `STUDENT` or `TEACHER` |
-| `KEY_GROUP_NAME` | `student_group_name` | Tracked student group |
-| `KEY_TEACHER_NAME` | `teacher_name` | Tracked teacher |
-| `KEY_DAY_OFFSET` | `widget_day_offset` | `0` today, `1` tomorrow, `2` the day after |
-| `KEY_LESSONS_CACHE` | `lessons_cache_json` | Serialized `List<GroupedLessonItem>` for the selected day |
+| `KEY_SCREEN` | `widget_screen` | `STUDENT` или `TEACHER` |
+| `KEY_GROUP_NAME` | `student_group_name` | Отслеживаемая группа студента |
+| `KEY_TEACHER_NAME` | `teacher_name` | Отслеживаемый преподаватель |
+| `KEY_DAY_OFFSET` | `widget_day_offset` | `0` сегодня, `1` завтра, `2` послезавтра |
+| `KEY_LESSONS_CACHE` | `lessons_cache_json` | Сериализованный `List<GroupedLessonItem>` для выбранного дня |
 
-The widget also stores `teacher_dept` and `last_sync_date` internally.
+Внутри виджет также хранит `teacher_dept` и `last_sync_date`.
 
-## Notifications
+## Уведомления
 
-Channels created by `ScheduleNotificationManager.initChannels`:
+Каналы, создаваемые `ScheduleNotificationManager.initChannels`:
 
-| Channel ID | Purpose | Importance |
+| ID канала | Назначение | Важность |
 | --- | --- | --- |
-| `timesync_daily_channel` | Morning schedule digest | Default |
-| `timesync_lessons_channel` | Pre-lesson alerts | High |
-| `timesync_notes_channel` | Note reminders | High |
+| `timesync_daily_channel` | Утренняя сводка расписания | Default |
+| `timesync_lessons_channel` | Оповещения перед парой | High |
+| `timesync_notes_channel` | Напоминания о заметках | High |
 
-Settings stored in `user_settings`:
+Настройки в `user_settings`:
 
-- `notify_daily` (default `true`) and `notify_daily_time` (default `07:30`) control the
-  daily digest. `DigestAlarmScheduler` arms `setExactAndAllowWhileIdle` at that time when
-  exact alarms are permitted and falls back to `setAndAllowWhileIdle`; the daily
-  WorkManager sync deliberately does not post the digest.
-- `notify_before_lesson` (default `true`) and `notify_before_minutes` (default `15`)
-  control pre-lesson alerts. `LessonAlarmScheduler` schedules them with
-  `setAndAllowWhileIdle`, i.e. the OS may shift them inside an inexact window.
-- Notes use their own per-note alarm; `NoteAlarmScheduler` uses
-  `setExactAndAllowWhileIdle` when exact alarms are permitted and falls back to
-  `setAndAllowWhileIdle` otherwise.
+- `notify_daily` (по умолчанию `true`) и `notify_daily_time` (по умолчанию `07:30`)
+  управляют утренней сводкой. `DigestAlarmScheduler` ставит
+  `setExactAndAllowWhileIdle` на это время, если точные будильники разрешены, иначе
+  откатывается на `setAndAllowWhileIdle`; ежедневная синхронизация WorkManager сводку
+  намеренно не отправляет.
+- `notify_before_lesson` (по умолчанию `true`) и `notify_before_minutes` (по умолчанию
+  `15`) управляют оповещениями перед парой. `LessonAlarmScheduler` ставит их через
+  `setAndAllowWhileIdle`, то есть ОС может сдвинуть их внутри неточного окна.
+- Заметки используют собственный будильник для каждой заметки; `NoteAlarmScheduler`
+  применяет `setExactAndAllowWhileIdle`, когда точные будильники разрешены, и
+  `setAndAllowWhileIdle` в противном случае.
 
-`BootReceiver` re-arms the alarms after a reboot. Without `POST_NOTIFICATIONS` (Android
-13+) the channels exist but notifications are not shown.
+`BootReceiver` заново ставит будильники после перезагрузки. Без `POST_NOTIFICATIONS`
+(Android 13+) каналы существуют, но уведомления не показываются.
 
-## Data
+## Данные
 
-Local SQLite database `timesyncbot_schedule.db`, schema version 5, managed by
+Локальная база SQLite `timesyncbot_schedule.db`, версия схемы 5, управляется
 `ScheduleDatabaseHelper`.
 
-| Table | Contents |
+| Таблица | Содержимое |
 | --- | --- |
-| `cached_days` | One grouped schedule per `(screen_type, target_name, date)`: grouped JSON, lesson count, `updated_at` |
-| `cached_lessons` | Individual lesson rows (pair number, times, subject, type, teacher, building, room, subgroup, group) |
-| `favorites` | Pinned targets: `target_type` (`STUDENT`/`TEACHER`) and `target_name` |
-| `user_settings` | Key/value store for every preference described above |
-| `notes` | Local notes: `title`, `text`, `note_time`, `created_at`, `is_done` |
-| `tracked_subjects` | Subjects pinned in the UI to label grouped `По выбору` cards |
+| `cached_days` | Одно сгруппированное расписание на `(screen_type, target_name, date)`: сгруппированный JSON, число пар, `updated_at` |
+| `cached_lessons` | Отдельные строки пар (номер пары, время, предмет, тип, преподаватель, корпус, аудитория, подгруппа, группа) |
+| `favorites` | Закреплённые цели: `target_type` (`STUDENT`/`TEACHER`) и `target_name` |
+| `user_settings` | Хранилище ключ/значение для всех настроек, описанных выше |
+| `notes` | Локальные заметки: `title`, `text`, `note_time`, `created_at`, `is_done` |
+| `tracked_subjects` | Предметы, закреплённые в интерфейсе для заголовков сгруппированных карточек `По выбору` |
 
-Reads are offline-first: the schedule screen and widget read SQLite before the network.
-`fetchAndStoreScheduleFor3Days` refreshes a rolling **3-day cache** (today plus two days)
-and deletes older cached days; the week view stores 7 days starting on Monday.
-`WorkManagerScheduler` enqueues a daily periodic sync (`timesyncbot_daily_schedule_sync`)
-with a network constraint, and the widget/screens can request an immediate one-shot sync.
-The database upgrades in place from earlier versions.
+Чтение идёт offline-first: экран расписания и виджет читают SQLite до обращения к сети.
+`fetchAndStoreScheduleFor3Days` обновляет скользящий **кэш на 3 дня** (сегодня и два
+следующих) и удаляет более старые дни; недельный вид хранит 7 дней с понедельника.
+`WorkManagerScheduler` ставит ежедневную периодическую синхронизацию
+(`timesyncbot_daily_schedule_sync`) с сетевым ограничением, а виджет и экраны могут
+запросить немедленную разовую синхронизацию. База обновляется на месте с прошлых версий.
 
 ## API
 
-`TimeSyncBotApiClient` (Ktor + OkHttp + kotlinx.serialization) talks to the public
-TimeSyncBot API. The default base URL is `https://katze-fra2.meowww.me/api/v1`; it can be
-changed in Settings and is persisted as `api_base_url`. Paths below are relative to that
-base URL, and non-ASCII group/teacher names are percent-encoded.
+`TimeSyncBotApiClient` (Ktor + OkHttp + kotlinx.serialization) обращается к публичному API
+TimeSyncBot. Базовый URL по умолчанию — `https://katze-fra2.meowww.me/api/v1`; его можно
+изменить в настройках, он сохраняется как `api_base_url`. Пути ниже относительны этого
+базового URL, а не-ASCII имена групп и преподавателей кодируются percent-encoding.
 
-| Suspend function | HTTP call | Parameters | Returns |
+| Suspend-функция | HTTP-вызов | Параметры | Возвращает |
 | --- | --- | --- | --- |
 | `searchTeachers` | `GET /teachers/search` | `q` | `List<String>` |
 | `searchGroups` | `GET /groups/search` | `q` | `List<String>` |
 | `getTeacherCurriculum` | `GET /teachers/{teacher}/curriculum` | — | `TeacherCurriculumResponse` |
-| `getTeacherSchedule` | `GET /teachers/{teacher}/schedule` | `days`, optional `date` | `TeacherScheduleResponse` |
-| `getGroupSchedule` | `GET /schedule/{group}` | `days`, optional `date` | `StudentScheduleResponse` |
+| `getTeacherSchedule` | `GET /teachers/{teacher}/schedule` | `days`, необязательный `date` | `TeacherScheduleResponse` |
+| `getGroupSchedule` | `GET /schedule/{group}` | `days`, необязательный `date` | `StudentScheduleResponse` |
 | `getBuildings` | `GET /occupancy/buildings` | — | `List<String>` |
-| `getAvailablePairs` | `GET /occupancy/available-pairs` | `building`, optional `date` | `List<Int>` |
-| `getFreeRooms` | `GET /occupancy/free-rooms` | `building`, `pair`, optional `date` | `FreeRoomsResponse` |
-| `getCommonFreeSlots` | `GET /meetings/free-slots` | comma-separated `groups`, optional `date` | `CommonFreeSlotsResponse` |
+| `getAvailablePairs` | `GET /occupancy/available-pairs` | `building`, необязательный `date` | `List<Int>` |
+| `getFreeRooms` | `GET /occupancy/free-rooms` | `building`, `pair`, необязательный `date` | `FreeRoomsResponse` |
+| `getCommonFreeSlots` | `GET /meetings/free-slots` | `groups` через запятую, необязательный `date` | `CommonFreeSlotsResponse` |
 | `getHealth` | `GET /health` | — | `HealthResponse` |
 
-The client default for `days` is 1; the schedule screen asks for 3 days and the week view
-for 7. There is no authentication header: the public API is unauthenticated.
+По умолчанию клиент запрашивает `days` = 1; экран расписания просит 3 дня, недельный вид —
+7. Заголовка аутентификации нет: публичный API не требует авторизации.
 
-## Build
+## Сборка
 
-Requirements: JDK 21 (pinned via `org.gradle.java.home` in `gradle.properties`) and an
-Android SDK with platform 35. `local.properties` points at the SDK and is not tracked.
+Требуются JDK 21 (закреплён через `org.gradle.java.home` в `gradle.properties`) и Android
+SDK с платформой 35. `local.properties` указывает на SDK и не отслеживается.
 
 ```bash
-./gradlew :app:assembleDebug     # APK at app/build/outputs/apk/debug/app-debug.apk
-./gradlew :app:installDebug      # install on a connected device/emulator
-./gradlew :app:testDebugUnitTest # JVM unit tests
+./gradlew :app:assembleDebug     # APK в app/build/outputs/apk/debug/app-debug.apk
+./gradlew :app:installDebug      # установка на подключённое устройство/эмулятор
+./gradlew :app:testDebugUnitTest # JVM-тесты
 ```
 
-The C++ sources under `app/src/main/cpp` belong to the old scaffold and are not compiled —
-`externalNativeBuild` is commented out in `app/build.gradle.kts`.
+Исходники C++ в `app/src/main/cpp` относятся к старому каркасу и не компилируются —
+`externalNativeBuild` закомментирован в `app/build.gradle.kts`.
 
-## Release
+## Релиз
 
-The repository's release workflow will be tag-driven once it is added: pushing a tag
-matching `v*` will build `:app:assembleRelease` and attach the signed `app-release.apk` to
-a GitHub Release. The release build type is signed with `app/release.keystore`.
+Релизы выпускаются по тегам. Запушьте тег, подходящий под `v*`, например `v1.3.0` или
+`v1.3.0-rc1`:
 
-## Permissions
+```bash
+git tag v1.3.0
+git push origin v1.3.0
+```
 
-| Permission | Why |
+Workflow `release.yml` выводит `VERSION_NAME` и `VERSION_CODE` из тега и записывает их в
+`version.properties` только для этой сборки, поэтому в репозитории файл остаётся
+единственным источником версии. Затем workflow требует раздел `## <версия>` в
+`CHANGELOG_SHORT.md`, запускает `:app:testDebugUnitTest` и `:app:assembleRelease` и
+прикрепляет подписанный `app-release.apk` к GitHub Release. Тег, содержащий `-`,
+публикуется как pre-release.
+
+Подпись берётся из секретов GitHub Actions: `KEYSTORE_BASE64` (keystore в base64),
+`KEYSTORE_PASSWORD`, `KEY_ALIAS` и `KEY_PASSWORD`. Workflow декодирует ключ в
+`$RUNNER_TEMP/release.keystore` и передаёт его путь как `KEYSTORE_PATH`. Ни keystore, ни
+пароль в репозитории не хранятся. Для локальной release-сборки экспортируйте те же четыре
+переменные и укажите в `KEYSTORE_PATH` keystore вне репозитория.
+
+## Разрешения
+
+| Разрешение | Зачем |
 | --- | --- |
-| `INTERNET` | Schedule, occupancy, meetings and health requests |
-| `ACCESS_NETWORK_STATE` | WorkManager network constraints |
-| `RECEIVE_BOOT_COMPLETED` | Re-arm alarms after a reboot |
-| `POST_NOTIFICATIONS` | Show digest, lesson and note notifications (Android 13+) |
-| `READ_CALENDAR` | Read-only system-calendar integration in the schedule screen |
-| `SCHEDULE_EXACT_ALARM` | Exact timing for the daily digest and note reminders where granted |
+| `INTERNET` | Запросы расписания, занятости, встреч и здоровья |
+| `ACCESS_NETWORK_STATE` | Сетевые ограничения WorkManager |
+| `RECEIVE_BOOT_COMPLETED` | Повторная постановка будильников после перезагрузки |
+| `POST_NOTIFICATIONS` | Показ сводки, оповещений о парах и заметках (Android 13+) |
+| `READ_CALENDAR` | Интеграция с системным календарём только для чтения на экране расписания |
+| `SCHEDULE_EXACT_ALARM` | Точное время утренней сводки и напоминаний о заметках, где разрешено |
 
-## Limitations
+## Ограничения
 
-- **No elective selection.** Choosing optional subjects is a bot-only feature; the
-  companion deliberately has no elective selector and renders every pair the API returns.
-- **No server-side account.** There is no login and no cloud sync; settings, favourites,
-  tracked subjects and notes live only in the device database.
-- **One widget target at a time.** A widget shows either a student group or a teacher, not
-  both simultaneously (student and teacher targets are still tracked separately).
-- **The release keystore is committed** at `app/release.keystore` together with local
-  fallback passwords. It must be moved to GitHub Actions secrets and removed from the
-  repository before any public distribution.
-- The C++/JNI scaffold is not built; the widget is pure Kotlin/Glance.
+- **Нет выбора элективов.** Выбор необязательных предметов — функция только бота;
+  компаньон намеренно не имеет селектора элективов и показывает все пары, которые
+  возвращает API.
+- **Нет серверного аккаунта.** Нет входа и облачной синхронизации; настройки, избранное,
+  отслеживаемые предметы и заметки живут только в базе на устройстве.
+- **Виджет показывает одну цель за раз.** Виджет показывает либо группу студента, либо
+  преподавателя, но не обе цели одновременно (цели студента и преподавателя всё равно
+  отслеживаются отдельно).
+- **Для release-сборки нужны секреты подписи.** Релиз нельзя собрать без секретов
+  `KEYSTORE_*` либо эквивалентного локального keystore и переменных окружения.
+- Каркас C++/JNI не собирается; виджет написан на чистом Kotlin/Glance.
