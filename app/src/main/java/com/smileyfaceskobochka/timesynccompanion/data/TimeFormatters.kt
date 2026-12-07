@@ -53,7 +53,7 @@ enum class LessonLiveState {
 object PairTimes {
 
     private val RANGE = Regex("""(\d{1,2}):(\d{2})\s*[-—]\s*(\d{1,2}):(\d{2})""")
-    private val START = Regex("""(\d{1,2}):(\d{2})""")
+    private val LEADING_START = Regex("""^(\d{1,2}):(\d{2})(?!\d)""")
 
     private val FALLBACK: Map<Int, Pair<LocalTime, LocalTime>> = mapOf(
         1 to (LocalTime.of(8, 20) to LocalTime.of(9, 50)),
@@ -76,9 +76,9 @@ object PairTimes {
     }
 
     fun startOf(timeStr: String, pairNumber: Int?): LocalTime? {
-        parse(timeStr, null)?.let { return it.first }
-        // The server sometimes sends only the start ("10:00") when the end is unknown.
-        START.find(timeStr)?.let { match ->
+        // Only the leading token can be the start; a trailing time ("— 11:30") must not
+        // schedule the alarm at the end of the pair.
+        LEADING_START.find(timeStr.trim())?.let { match ->
             val (h, m) = match.destructured
             toTime(h, m)?.let { return it }
         }
@@ -94,16 +94,25 @@ object PairTimes {
 }
 
 /**
- * `"2026-12-07"` → `"Пн (07.12)"`, with the weekday abbreviated by [locale].
+ * `"2026-12-07"` → `"Понедельник (07.12)"`, matching the bot header
+ * (`core/services.py`: `WEEKDAY_NAMES[...]` + `strftime('%d.%m')`).
  * Falls back to the raw string when the date cannot be parsed.
  */
 fun formatRussianDayHeader(dateStr: String, locale: Locale = Locale("ru")): String {
     return try {
         val date = LocalDate.parse(dateStr)
-        val weekday = date.format(DateTimeFormatter.ofPattern("EEE", locale))
-            .replaceFirstChar { it.titlecase(Locale.ROOT) }
+        val dayOfWeekRussian = when (date.dayOfWeek) {
+            DayOfWeek.MONDAY -> "Понедельник"
+            DayOfWeek.TUESDAY -> "Вторник"
+            DayOfWeek.WEDNESDAY -> "Среда"
+            DayOfWeek.THURSDAY -> "Четверг"
+            DayOfWeek.FRIDAY -> "Пятница"
+            DayOfWeek.SATURDAY -> "Суббота"
+            DayOfWeek.SUNDAY -> "Воскресенье"
+            null -> ""
+        }
         val formatted = date.format(DateTimeFormatter.ofPattern("dd.MM", locale))
-        "$weekday ($formatted)"
+        "$dayOfWeekRussian ($formatted)"
     } catch (e: Exception) {
         dateStr
     }

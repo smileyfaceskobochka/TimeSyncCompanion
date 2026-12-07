@@ -43,6 +43,8 @@ class TimeFormattersTest {
     fun pair_times_falls_back_by_pair() {
         assertEquals(LocalTime.of(10, 0) to LocalTime.of(11, 30), PairTimes.parse("—", 2))
         assertNull(PairTimes.parse("—", 8))
+        // Only a leading "HH:mm" is a start time; a trailing time must not trigger the alarm.
+        assertEquals(LocalTime.of(10, 0), PairTimes.startOf("— 11:30", 2))
     }
 
     @Test
@@ -82,7 +84,7 @@ class TimeFormattersTest {
     fun russian_header_uses_russian_month() {
         val header = formatRussianDayHeader("2026-12-07", Locale("ru"))
 
-        assertTrue(header.lowercase().contains("пн"))
+        assertTrue(header.lowercase().contains("понедельник"))
         assertTrue(header.contains("07.12"))
     }
 
