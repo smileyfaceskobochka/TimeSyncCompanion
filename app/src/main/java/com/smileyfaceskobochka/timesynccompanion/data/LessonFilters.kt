@@ -91,10 +91,13 @@ object LessonFilters {
     }
 
     /**
-     * Single composition point for app/widget schedule filtering:
+     * Single composition point for app/widget schedule filtering, student-only:
      *  1. subgroup filter (order preserved)
-     *  2. tracked-subject pinning, only for the STUDENT screen — teacher schedules are
-     *     never rewritten by a student's starred subjects.
+     *  2. tracked-subject pinning.
+     *
+     * Teacher schedules are returned untouched: their cards carry the real group name
+     * in `details[].subgroup`, which the numeric subgroup match would drop, and a
+     * student's starred subjects must never rewrite them either.
      */
     fun apply(
         lessons: List<GroupedLessonItem>,
@@ -102,7 +105,7 @@ object LessonFilters {
         subgroup: Int,
         tracked: Set<String>
     ): List<GroupedLessonItem> {
-        val bySubgroup = filterBySubgroup(lessons, subgroup)
-        return if (screen == "STUDENT") pinTrackedSubjects(bySubgroup, tracked) else bySubgroup
+        if (screen != "STUDENT") return lessons
+        return pinTrackedSubjects(filterBySubgroup(lessons, subgroup), tracked)
     }
 }

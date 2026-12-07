@@ -167,7 +167,7 @@ class LessonFiltersTest {
         val result = LessonFilters.apply(
             lessons = input,
             screen = "TEACHER",
-            subgroup = 0,
+            subgroup = 1,
             tracked = setOf("Физика")
         )
 
@@ -176,27 +176,59 @@ class LessonFiltersTest {
     }
 
     @Test
-    fun student_screen_pins() {
-        val input = listOf(
-            lesson(
-                subject = "По выбору (2 напр.)",
-                details = listOf(
-                    detail(null, subject = "Математика"),
-                    detail(null, subject = "Физика")
-                ),
-                secondaryInfo = "Математика • Физика",
-                count = 2
-            )
+    fun teacher_screen_ignores_subgroup() {
+        // Teacher cards carry the real group name in details[].subgroup, so the digit
+        // substring match of a saved student subgroup can wipe them out.
+        val teacherCard = lesson(
+            subject = "Математика",
+            details = listOf(
+                detail("ИВТб-1301-06-00", subject = "Математика", location = "Г-201")
+            ),
+            secondaryInfo = "Иванов И.И.",
+            location = "Г-201"
         )
 
         val result = LessonFilters.apply(
-            lessons = input,
+            lessons = listOf(teacherCard),
+            screen = "TEACHER",
+            subgroup = 2,
+            tracked = emptySet()
+        )
+
+        assertEquals(1, result.size)
+        assertEquals(teacherCard, result.single())
+    }
+
+    @Test
+    fun student_screen_pins() {
+        val shortlist = lesson(
+            id = "shortlist",
+            subject = "По выбору (2 напр.)",
+            details = listOf(
+                detail(null, subject = "Математика"),
+                detail(null, subject = "Физика")
+            ),
+            secondaryInfo = "Математика • Физика",
+            count = 2
+        )
+        // A card from another subgroup: the student filter must still drop it, so
+        // deleting the subgroup stage from apply() also fails this test.
+        val otherSubgroup = lesson(
+            id = "subgroup_2",
+            subject = "Латынь",
+            details = listOf(detail("02", subject = "Латынь"))
+        )
+
+        val result = LessonFilters.apply(
+            lessons = listOf(shortlist, otherSubgroup),
             screen = "STUDENT",
-            subgroup = 0,
+            subgroup = 1,
             tracked = setOf("Физика")
         )
 
-        assertEquals("Физика", result.first().subject)
-        assertEquals(null, result.first().secondaryInfo)
+        assertEquals(1, result.size)
+        assertEquals("shortlist", result.single().id)
+        assertEquals("Физика", result.single().subject)
+        assertEquals(null, result.single().secondaryInfo)
     }
 }
