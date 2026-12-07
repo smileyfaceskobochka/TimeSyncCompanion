@@ -172,43 +172,7 @@ class ScheduleRepository(private val context: Context) {
     fun filterLessonsBySubgroup(
         lessons: List<GroupedLessonItem>,
         preferredSubgroup: Int
-    ): List<GroupedLessonItem> {
-        if (preferredSubgroup <= 0) return lessons
-
-        return lessons.mapNotNull { item ->
-            if (item.details.isEmpty()) {
-                item
-            } else {
-                val matchingDetails = item.details.filter { d ->
-                    d.subgroup == null || d.subgroup.contains("$preferredSubgroup")
-                }
-                if (matchingDetails.isEmpty()) {
-                    null
-                } else {
-                    val distinctSubjects = matchingDetails.mapNotNull { it.subject }.distinct()
-                    val title = if (distinctSubjects.size == 1) {
-                        distinctSubjects.first()
-                    } else if (distinctSubjects.size > 1) {
-                        "По выбору (${distinctSubjects.size} напр.)"
-                    } else {
-                        item.subject
-                    }
-                    val secInfo = if (distinctSubjects.size > 1) {
-                        distinctSubjects.joinToString(" • ")
-                    } else {
-                        matchingDetails.firstOrNull()?.teacher ?: item.secondaryInfo
-                    }
-                    item.copy(
-                        subject = title,
-                        secondaryInfo = secInfo,
-                        details = matchingDetails,
-                        count = matchingDetails.size,
-                        location = matchingDetails.firstOrNull()?.location ?: item.location
-                    )
-                }
-            }
-        }
-    }
+    ): List<GroupedLessonItem> = LessonFilters.filterBySubgroup(lessons, preferredSubgroup)
 
     private fun cleanSubjectAndTeacher(rawSubject: String, rawTeacher: String?): Pair<String, String?> =
         LessonGrouper.cleanSubjectAndTeacher(rawSubject, rawTeacher)
@@ -261,42 +225,15 @@ class ScheduleRepository(private val context: Context) {
      *     "По выбору" card whose direction is starred shows the pinned subject(s)
      *     in its title. Applies only when the list is non-empty AND screen is STUDENT.
      */
-    fun applyScheduleFilters(lessons: List<GroupedLessonItem>, screen: String = "STUDENT"): List<GroupedLessonItem> {
-        val bySubgroup = filterLessonsBySubgroup(lessons, getActiveSubgroup())
-        return filterLessonsByTrackedSubjects(bySubgroup, screen)
-    }
+    fun applyScheduleFilters(lessons: List<GroupedLessonItem>, screen: String): List<GroupedLessonItem> =
+        LessonFilters.apply(lessons, screen, getActiveSubgroup(), getTrackedSubjects().toSet())
 
     fun filterLessonsByTrackedSubjects(
         lessons: List<GroupedLessonItem>,
         screen: String = "STUDENT"
-    ): List<GroupedLessonItem> {
-        val tracked = getTrackedSubjects()
-        if (screen != "STUDENT" || tracked.isEmpty()) return lessons
-
-        val trackedExact = tracked.map { it.trim().lowercase() }.toSet()
-        fun matches(subj: String): Boolean {
-            val clean = subj.trim().lowercase()
-            return trackedExact.any { t -> clean == t || clean.startsWith(t) || t.startsWith(clean) }
-        }
-
-        // Tracking = pinning, not hiding: every пара stays visible. For a grouped
-        // "По выбору" card, restricting the title to the pinned direction(s) only.
-        return lessons.map { item ->
-            val candidateDetails = item.details.mapNotNull { it.subject }
-            val isShortlist = item.count > 1 || item.details.size > 1
-            val wholeTitleMatches = matches(item.subject)
-            if (isShortlist && !wholeTitleMatches) {
-                val pinned = candidateDetails.filter { matches(it) }
-                if (pinned.isNotEmpty()) {
-                    return@map item.copy(
-                        subject = pinned.joinToString(" • "),
-                        secondaryInfo = null
-                    )
-                }
-            }
-            item
-        }
-    }
+    ): List<GroupedLessonItem> =
+        if (screen == "STUDENT") LessonFilters.pinTrackedSubjects(lessons, getTrackedSubjects().toSet())
+        else lessons
 
     // ================= Tracked Subjects =================
 

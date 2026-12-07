@@ -899,7 +899,7 @@ fun ScheduleScreen(
 
             val targetDate = LocalDate.now().plusDays(selectedDayOffset.toLong()).format(DateTimeFormatter.ISO_DATE)
             val rawLessons = scheduleMap[targetDate] ?: emptyList()
-            val lessons = repository.applyScheduleFilters(rawLessons)
+            val lessons = repository.applyScheduleFilters(rawLessons, if (isTeacher) "TEACHER" else "STUDENT")
 
             CalendarDayEventsSection(
                 repository = repository,
@@ -943,7 +943,7 @@ fun ScheduleScreen(
                     items(sortedDates) { dateStr ->
                         val isDayExpanded = expandedDaySet.contains(dateStr)
                         val rawLessons = scheduleMap[dateStr] ?: emptyList()
-                        val lessons = repository.applyScheduleFilters(rawLessons)
+                        val lessons = repository.applyScheduleFilters(rawLessons, if (isTeacher) "TEACHER" else "STUDENT")
 
                         ElevatedCard(
                             modifier = Modifier.fillMaxWidth(),
