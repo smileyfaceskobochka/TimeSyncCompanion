@@ -29,15 +29,15 @@ m3-widget-glance/
 │   │   ├── cpp/
 │   │   │   ├── CMakeLists.txt              # Native build definitions
 │   │   │   └── native-lib.cpp              # C++20 JNI data provider
-│   │   ├── java/com/m3/widget/glance/
+│   │   ├── java/com/smileyfaceskobochka/timesynccompanion/
 │   │   │   ├── MainActivity.kt             # In-app companion control panel
 │   │   │   └── widget/
-│   │   │       ├── M3GlanceWidget.kt       # GlanceAppWidget, ActionCallbacks, & Receiver
+│   │   │       ├── TimeSyncCompanionWidget.kt       # GlanceAppWidget, ActionCallbacks, & Receiver
 │   │   │       └── NativeWidgetDataProvider.kt # JNI bridge
 │   │   ├── res/
 │   │   │   ├── values/                     # strings.xml, themes.xml
 │   │   │   └── xml/
-│   │   │       └── m3_glance_widget_info.xml # AppWidgetProvider sizing & metadata
+│   │   │       └── time_sync_companion_widget_info.xml # AppWidgetProvider sizing & metadata
 │   │   └── AndroidManifest.xml
 │   └── build.gradle.kts                    # App-level dependencies & NDK config
 ├── gradle/wrapper/                         # Gradle 8.11.1 wrapper
@@ -67,7 +67,7 @@ m3-widget-glance/
 
 4. **Native NDK Integration**:
    - Configured with CMake `3.22.1` and C++20 for performance-sensitive tasks (algorithms, cryptography, telemetry formatting).
-   - JNI bridge via [`NativeWidgetDataProvider.kt`](app/src/main/java/com/m3/widget/glance/widget/NativeWidgetDataProvider.kt).
+   - JNI bridge via [`NativeWidgetDataProvider.kt`](app/src/main/java/com/smileyfaceskobochka/timesynccompanion/widget/NativeWidgetDataProvider.kt).
 
 ---
 

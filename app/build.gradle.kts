@@ -6,11 +6,11 @@ plugins {
 }
 
 android {
-    namespace = "com.m3.widget.glance"
+    namespace = "com.smileyfaceskobochka.timesynccompanion"
     compileSdk = 35
 
     defaultConfig {
-        applicationId = "com.m3.widget.glance"
+        applicationId = "com.smileyfaceskobochka.timesynccompanion"
         minSdk = 26
         targetSdk = 35
         versionCode = 5

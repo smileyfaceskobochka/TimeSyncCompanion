@@ -1,9 +1,9 @@
 cmake_minimum_required(VERSION 3.22.1)
 
-project("m3widgetglance")
+project("timesynccompanion")
 
 add_library(
-    m3widgetglance
+    timesynccompanion
     SHARED
     native-lib.cpp
 )
@@ -14,6 +14,6 @@ find_library(
 )
 
 target_link_libraries(
-    m3widgetglance
+    timesynccompanion
     ${log-lib}
 )
