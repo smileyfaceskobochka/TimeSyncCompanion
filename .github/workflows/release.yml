@@ -64,6 +64,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          VERSION_NAME="${GITHUB_REF_NAME#v}"
+          awk -v v="$VERSION_NAME" '
+            $0 ~ "^## " v "( |$)" {in_s=1; next}
+            in_s && /^## / {exit}
+            in_s {print}
+          ' CHANGELOG_SHORT.md > release-notes.md
+          grep -q "[^[:space:]]" release-notes.md || { echo "empty changelog section"; exit 1; }
           args=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             args+=(--prerelease)
@@ -71,4 +78,4 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 \
             || gh release create "$GITHUB_REF_NAME" \
               app/build/outputs/apk/release/app-release.apk \
-              --generate-notes "${args[@]}"
+              --notes-file release-notes.md "${args[@]}"
