@@ -106,6 +106,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smileyfaceskobochka.timesynccompanion.data.CalendarEventReader
+import com.smileyfaceskobochka.timesynccompanion.data.CurrentLessonStatus
 import com.smileyfaceskobochka.timesynccompanion.data.FavoriteItem
 import com.smileyfaceskobochka.timesynccompanion.data.FreeRoomsResponse
 import com.smileyfaceskobochka.timesynccompanion.data.GroupedLessonItem
@@ -114,6 +115,11 @@ import com.smileyfaceskobochka.timesynccompanion.data.NoteItem
 import com.smileyfaceskobochka.timesynccompanion.data.ReleaseNotes
 import com.smileyfaceskobochka.timesynccompanion.data.ScheduleRepository
 import com.smileyfaceskobochka.timesynccompanion.data.TimeSyncBotApiClient
+import com.smileyfaceskobochka.timesynccompanion.data.calculateCurrentLessonStatus
+import com.smileyfaceskobochka.timesynccompanion.data.calculateSmartCurrentPair
+import com.smileyfaceskobochka.timesynccompanion.data.formatNoteTime
+import com.smileyfaceskobochka.timesynccompanion.data.formatRussianDayHeader
+import com.smileyfaceskobochka.timesynccompanion.data.normalizeApiUrl
 import com.smileyfaceskobochka.timesynccompanion.notification.ScheduleNotificationManager
 import com.smileyfaceskobochka.timesynccompanion.notification.NoteAlarmScheduler
 import com.smileyfaceskobochka.timesynccompanion.notification.DigestAlarmScheduler
@@ -149,14 +155,12 @@ import androidx.compose.material3.DatePicker
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.rememberDatePickerState
 import androidx.compose.material3.TextButton
-import java.time.DayOfWeek
 import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZoneOffset
 import java.time.format.DateTimeFormatter
-import java.time.temporal.ChronoUnit
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -313,88 +317,6 @@ fun TimeSyncCompanionApp() {
 private const val RELEASE_PREFS = "release_notes"
 private const val KEY_LAST_SEEN_VERSION = "last_seen_version"
 private const val SHORT_CHANGELOG_ASSET = "CHANGELOG_SHORT.md"
-
-data class CurrentLessonStatus(
-    val isOngoing: Boolean = false,
-    val isBreak: Boolean = false,
-    val isAllFinished: Boolean = false,
-    val isNoLessons: Boolean = false,
-    val activeLesson: GroupedLessonItem? = null,
-    val nextLesson: GroupedLessonItem? = null,
-    val minutesLeft: Long = 0,
-    val minutesUntilNext: Long = 0,
-    val progressPercent: Float = 0f
-)
-
-fun calculateCurrentLessonStatus(lessons: List<GroupedLessonItem>): CurrentLessonStatus {
-    if (lessons.isEmpty()) return CurrentLessonStatus(isNoLessons = true)
-
-    val now = LocalTime.now()
-
-    fun parseStartAndEnd(lesson: GroupedLessonItem): Pair<LocalTime, LocalTime>? {
-        val parts = lesson.time.split("-", "—")
-        if (parts.size == 2) {
-            val s = parts[0].trim().split(":")
-            val e = parts[1].trim().split(":")
-            if (s.size == 2 && e.size == 2) {
-                val sh = s[0].toIntOrNull()
-                val sm = s[1].toIntOrNull()
-                val eh = e[0].toIntOrNull()
-                val em = e[1].toIntOrNull()
-                if (sh != null && sm != null && eh != null && em != null) {
-                    return LocalTime.of(sh, sm) to LocalTime.of(eh, em)
-                }
-            }
-        }
-        val pairNum = lesson.pairNumber ?: 1
-        return when (pairNum) {
-            1 -> LocalTime.of(8, 20) to LocalTime.of(9, 50)
-            2 -> LocalTime.of(10, 5) to LocalTime.of(11, 35)
-            3 -> LocalTime.of(11, 45) to LocalTime.of(13, 15)
-            4 -> LocalTime.of(14, 0) to LocalTime.of(15, 30)
-            5 -> LocalTime.of(15, 45) to LocalTime.of(17, 15)
-            6 -> LocalTime.of(17, 20) to LocalTime.of(18, 50)
-            7 -> LocalTime.of(18, 55) to LocalTime.of(20, 25)
-            8 -> LocalTime.of(20, 30) to LocalTime.of(22, 0)
-            else -> null
-        }
-    }
-
-    val timedLessons = lessons.mapNotNull { l ->
-        val pairTimes = parseStartAndEnd(l)
-        if (pairTimes != null) Triple(l, pairTimes.first, pairTimes.second) else null
-    }.sortedBy { it.second }
-
-    if (timedLessons.isEmpty()) return CurrentLessonStatus(isNoLessons = true)
-
-    for ((lesson, start, end) in timedLessons) {
-        if (!now.isBefore(start) && now.isBefore(end)) {
-            val totalMins = ChronoUnit.MINUTES.between(start, end).coerceAtLeast(1)
-            val passedMins = ChronoUnit.MINUTES.between(start, now).coerceAtLeast(0)
-            val leftMins = ChronoUnit.MINUTES.between(now, end).coerceAtLeast(0)
-            val prog = (passedMins.toFloat() / totalMins.toFloat()).coerceIn(0f, 1f)
-            return CurrentLessonStatus(
-                isOngoing = true,
-                activeLesson = lesson,
-                minutesLeft = leftMins,
-                progressPercent = prog
-            )
-        }
-    }
-
-    val nextItem = timedLessons.firstOrNull { (_, start, _) -> now.isBefore(start) }
-    if (nextItem != null) {
-        val (lesson, start, _) = nextItem
-        val untilMins = ChronoUnit.MINUTES.between(now, start).coerceAtLeast(0)
-        return CurrentLessonStatus(
-            isBreak = true,
-            nextLesson = lesson,
-            minutesUntilNext = untilMins
-        )
-    }
-
-    return CurrentLessonStatus(isAllFinished = true)
-}
 
 @Composable
 fun HeroStatusCard(status: CurrentLessonStatus) {
@@ -1301,20 +1223,6 @@ fun LessonItemRowView(
     }
 }
 
-fun calculateSmartCurrentPair(): Int {
-    val now = LocalTime.now()
-    return when {
-        now.isBefore(LocalTime.of(10, 0)) -> 1
-        now.isBefore(LocalTime.of(11, 40)) -> 2
-        now.isBefore(LocalTime.of(13, 45)) -> 3
-        now.isBefore(LocalTime.of(15, 40)) -> 4
-        now.isBefore(LocalTime.of(17, 20)) -> 5
-        now.isBefore(LocalTime.of(18, 55)) -> 6
-        now.isBefore(LocalTime.of(20, 30)) -> 7
-        else -> 1
-    }
-}
-
 /**
  * Screen 2: Classroom Occupancy / Free Classrooms
  */
@@ -2148,10 +2056,7 @@ fun NoteItemRow(
             .toEpochMilli() <= System.currentTimeMillis()
     } catch (e: Exception) { false }
 
-    val displayTime = try {
-        val dt = java.time.LocalDateTime.parse(note.noteTime)
-        dt.format(DateTimeFormatter.ofPattern("d MMM • HH:mm"))
-    } catch (e: Exception) { note.noteTime }
+    val displayTime = formatNoteTime(note.noteTime)
 
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -2379,10 +2284,7 @@ fun SettingsScreen(
             isCheckingHealth = true
             hostStatusMessage = null
             try {
-                var clean = targetUrl.trim().trimEnd('/')
-                if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-                    clean = "https://$clean"
-                }
+                val clean = normalizeApiUrl(targetUrl)
                 val resp = TimeSyncBotApiClient.getHealth(clean)
                 healthResponse = resp
                 hostStatusIsError = false
@@ -3428,10 +3330,7 @@ fun SettingsScreen(
 
                         Button(
                             onClick = {
-                                var clean = apiHostInput.trim().trimEnd('/')
-                                if (!clean.startsWith("http://") && !clean.startsWith("https://")) {
-                                    clean = "https://$clean"
-                                }
+                                val clean = normalizeApiUrl(apiHostInput)
                                 repository.setApiBaseUrl(clean)
                                 apiHostInput = repository.getApiBaseUrl()
                                 hostStatusIsError = false
@@ -3537,25 +3436,5 @@ fun SettingsScreen(
                 }
             }
         }
-    }
-}
-
-fun formatRussianDayHeader(dateStr: String): String {
-    return try {
-        val date = LocalDate.parse(dateStr)
-        val dayOfWeekRussian = when (date.dayOfWeek) {
-            DayOfWeek.MONDAY -> "Понедельник"
-            DayOfWeek.TUESDAY -> "Вторник"
-            DayOfWeek.WEDNESDAY -> "Среда"
-            DayOfWeek.THURSDAY -> "Четверг"
-            DayOfWeek.FRIDAY -> "Пятница"
-            DayOfWeek.SATURDAY -> "Суббота"
-            DayOfWeek.SUNDAY -> "Воскресенье"
-            null -> ""
-        }
-        val formatted = date.format(DateTimeFormatter.ofPattern("dd.MM"))
-        "$dayOfWeekRussian ($formatted)"
-    } catch (e: Exception) {
-        dateStr
     }
 }

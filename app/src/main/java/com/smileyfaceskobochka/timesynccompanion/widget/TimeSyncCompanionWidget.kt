@@ -50,24 +50,19 @@ import androidx.glance.text.TextStyle
 import com.smileyfaceskobochka.timesynccompanion.MainActivity
 import com.smileyfaceskobochka.timesynccompanion.R
 import com.smileyfaceskobochka.timesynccompanion.data.GroupedLessonItem
+import com.smileyfaceskobochka.timesynccompanion.data.LessonLiveState
 import com.smileyfaceskobochka.timesynccompanion.data.ScheduleRepository
+import com.smileyfaceskobochka.timesynccompanion.data.computeLiveLessonState
+import com.smileyfaceskobochka.timesynccompanion.data.formatWidgetHeaderDate
+import com.smileyfaceskobochka.timesynccompanion.data.formatWidgetShortWeekday
 import com.smileyfaceskobochka.timesynccompanion.worker.WorkManagerScheduler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
-import java.time.DayOfWeek
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.format.DateTimeFormatter
-
-enum class LessonLiveState {
-    CURRENT,   // Pair is active right now
-    UPCOMING,  // Pair starts soon (within 30 mins)
-    FINISHED,  // Pair has ended
-    NORMAL     // Future pair
-}
 
 /**
  * Material 3 Jetpack Glance Widget — Smooth, glanceable Fast Lookup with Material You dynamic theme.
@@ -574,57 +569,9 @@ class TimeSyncCompanionWidget : GlanceAppWidget() {
     }
 }
 
-/**
- * Calculates whether this lesson is running right now or starts soon.
- */
-private fun computeLiveLessonState(timeStr: String): LessonLiveState {
-    return try {
-        val now = LocalTime.now()
-        val parts = timeStr.split("-")
-        if (parts.size == 2) {
-            val start = LocalTime.parse(parts[0].trim(), DateTimeFormatter.ofPattern("HH:mm"))
-            val end = LocalTime.parse(parts[1].trim(), DateTimeFormatter.ofPattern("HH:mm"))
-            when {
-                !now.isBefore(start) && !now.isAfter(end) -> LessonLiveState.CURRENT
-                now.isBefore(start) && now.isAfter(start.minusMinutes(30)) -> LessonLiveState.UPCOMING
-                now.isAfter(end) -> LessonLiveState.FINISHED
-                else -> LessonLiveState.NORMAL
-            }
-        } else {
-            LessonLiveState.NORMAL
-        }
-    } catch (e: Exception) {
-        LessonLiveState.NORMAL
-    }
-}
+private fun formatHeaderDate(date: LocalDate): String = formatWidgetHeaderDate(date)
 
-private fun getShortWeekday(date: LocalDate): String {
-    return when (date.dayOfWeek) {
-        DayOfWeek.MONDAY -> "Пн"
-        DayOfWeek.TUESDAY -> "Вт"
-        DayOfWeek.WEDNESDAY -> "Ср"
-        DayOfWeek.THURSDAY -> "Чт"
-        DayOfWeek.FRIDAY -> "Пт"
-        DayOfWeek.SATURDAY -> "Сб"
-        DayOfWeek.SUNDAY -> "Вс"
-        null -> ""
-    }
-}
-
-private fun formatHeaderDate(date: LocalDate): String {
-    val formatter = DateTimeFormatter.ofPattern("dd MMMM")
-    val weekday = when (date.dayOfWeek) {
-        DayOfWeek.MONDAY -> "Понедельник"
-        DayOfWeek.TUESDAY -> "Вторник"
-        DayOfWeek.WEDNESDAY -> "Среда"
-        DayOfWeek.THURSDAY -> "Четверг"
-        DayOfWeek.FRIDAY -> "Пятница"
-        DayOfWeek.SATURDAY -> "Суббота"
-        DayOfWeek.SUNDAY -> "Воскресенье"
-        null -> ""
-    }
-    return "$weekday • ${date.format(formatter)}"
-}
+private fun getShortWeekday(date: LocalDate): String = formatWidgetShortWeekday(date)
 
 /**
  * Action Callback to select day directly: 0 = Today, 1 = Tomorrow, 2 = After tomorrow.

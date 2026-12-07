@@ -6,9 +6,9 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import com.smileyfaceskobochka.timesynccompanion.data.GroupedLessonItem
+import com.smileyfaceskobochka.timesynccompanion.data.PairTimes
 import com.smileyfaceskobochka.timesynccompanion.data.ScheduleRepository
 import java.time.LocalDate
-import java.time.LocalTime
 import java.time.ZoneId
 
 /**
@@ -34,7 +34,7 @@ object LessonAlarmScheduler {
 
         for (lesson in lessons) {
             val pairNum = lesson.pairNumber ?: 1
-            val startTime = parseStartTime(lesson.time, pairNum) ?: continue
+            val startTime = PairTimes.startOf(lesson.time, pairNum) ?: continue
             val alertDateTime = today.atTime(startTime).minusMinutes(minutesBefore.toLong())
             val alertMillis = alertDateTime.atZone(ZoneId.systemDefault()).toInstant().toEpochMilli()
 
@@ -84,33 +84,6 @@ object LessonAlarmScheduler {
                 alarmManager.cancel(pendingIntent)
                 pendingIntent.cancel()
             }
-        }
-    }
-
-    private fun parseStartTime(timeStr: String, pairNum: Int): LocalTime? {
-        val rawStart = timeStr.split("-", "—", " ").firstOrNull()?.trim()
-        if (!rawStart.isNullOrBlank()) {
-            val parts = rawStart.split(":")
-            if (parts.size == 2) {
-                val h = parts[0].toIntOrNull()
-                val m = parts[1].toIntOrNull()
-                if (h != null && m != null && h in 0..23 && m in 0..59) {
-                    return LocalTime.of(h, m)
-                }
-            }
-        }
-
-        // VyatSU pair schedule defaults fallback
-        return when (pairNum) {
-            1 -> LocalTime.of(8, 20)
-            2 -> LocalTime.of(10, 5)
-            3 -> LocalTime.of(11, 45)
-            4 -> LocalTime.of(14, 0)
-            5 -> LocalTime.of(15, 45)
-            6 -> LocalTime.of(17, 20)
-            7 -> LocalTime.of(18, 55)
-            8 -> LocalTime.of(20, 30)
-            else -> null
         }
     }
 }
