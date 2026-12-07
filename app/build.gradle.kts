@@ -1,9 +1,30 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     id("org.jetbrains.kotlin.plugin.compose")
     id("org.jetbrains.kotlin.plugin.serialization")
 }
+
+/** One version source for the app: `version.properties` at the repository root. */
+val versionProperties = Properties().apply {
+    rootProject.file("version.properties").inputStream().use { load(it) }
+}
+
+/** CI may override the file through environment variables (see task 36). */
+fun versionSetting(name: String): String =
+    System.getenv(name) ?: versionProperties.getProperty(name)
+        ?: error("$name is missing from version.properties")
+
+val generateChangelogAsset = tasks.register<Copy>("generateChangelogAsset") {
+    from(rootProject.file("CHANGELOG_SHORT.md"))
+    into(layout.buildDirectory.dir("generated/changelog"))
+}
+
+// Nothing runs before assets are merged and before unit tests read the file.
+tasks.matching { it.name == "preBuild" }.configureEach { dependsOn(generateChangelogAsset) }
+tasks.withType<Test>().configureEach { dependsOn(generateChangelogAsset) }
 
 android {
     namespace = "com.smileyfaceskobochka.timesynccompanion"
@@ -13,8 +34,8 @@ android {
         applicationId = "com.smileyfaceskobochka.timesynccompanion"
         minSdk = 26
         targetSdk = 35
-        versionCode = 5
-        versionName = "1.2.2"
+        versionCode = versionSetting("VERSION_CODE").toInt()
+        versionName = versionSetting("VERSION_NAME")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -67,7 +88,10 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
+
+    sourceSets["main"].assets.srcDir(layout.buildDirectory.dir("generated/changelog").get().asFile)
 
     packaging {
         resources {

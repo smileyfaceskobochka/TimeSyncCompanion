@@ -111,6 +111,7 @@ import com.smileyfaceskobochka.timesynccompanion.data.FreeRoomsResponse
 import com.smileyfaceskobochka.timesynccompanion.data.GroupedLessonItem
 import com.smileyfaceskobochka.timesynccompanion.data.HealthResponse
 import com.smileyfaceskobochka.timesynccompanion.data.NoteItem
+import com.smileyfaceskobochka.timesynccompanion.data.ReleaseNotes
 import com.smileyfaceskobochka.timesynccompanion.data.ScheduleRepository
 import com.smileyfaceskobochka.timesynccompanion.data.TimeSyncBotApiClient
 import com.smileyfaceskobochka.timesynccompanion.notification.ScheduleNotificationManager
@@ -120,7 +121,10 @@ import com.smileyfaceskobochka.timesynccompanion.ui.theme.TimeSyncTheme
 import com.smileyfaceskobochka.timesynccompanion.widget.TimeSyncCompanionWidget
 import com.smileyfaceskobochka.timesynccompanion.worker.WorkManagerScheduler
 import android.Manifest
+import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -194,6 +198,29 @@ fun TimeSyncCompanionApp() {
 
     var currentScreen by remember { mutableStateOf(NavigationScreen.SCHEDULE) }
 
+    // One-time "Что нового" after an update: shown only when the version changed
+    // and the short changelog has a section for it.
+    val releasePrefs = remember { context.getSharedPreferences(RELEASE_PREFS, Context.MODE_PRIVATE) }
+    var whatsNewText by remember { mutableStateOf<String?>(null) }
+
+    fun dismissWhatsNew() {
+        releasePrefs.edit().putString(KEY_LAST_SEEN_VERSION, AppVersion.name).apply()
+        whatsNewText = null
+    }
+
+    LaunchedEffect(Unit) {
+        val lastSeen = releasePrefs.getString(KEY_LAST_SEEN_VERSION, null)
+        if (ReleaseNotes.shouldShow(lastSeen, AppVersion.name)) {
+            val markdown = runCatching {
+                context.assets.open(SHORT_CHANGELOG_ASSET).bufferedReader().use { it.readText() }
+            }.getOrDefault("")
+            val section = ReleaseNotes.parseSection(markdown, AppVersion.name)
+            if (section.isNotEmpty()) {
+                whatsNewText = section
+            }
+        }
+    }
+
     TimeSyncTheme(
         themeMode = themeMode,
         dynamicColor = dynamicColor
@@ -252,8 +279,40 @@ fun TimeSyncCompanionApp() {
                 }
             }
         }
+
+        val notes = whatsNewText
+        if (notes != null) {
+            AlertDialog(
+                onDismissRequest = { dismissWhatsNew() },
+                title = { Text("Что нового") },
+                text = { Text(notes) },
+                confirmButton = {
+                    TextButton(onClick = { dismissWhatsNew() }) {
+                        Text("Закрыть")
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse(AppVersion.CHANGELOG_URL))
+                                )
+                            }
+                            dismissWhatsNew()
+                        }
+                    ) {
+                        Text("Полный список")
+                    }
+                }
+            )
+        }
     }
 }
+
+private const val RELEASE_PREFS = "release_notes"
+private const val KEY_LAST_SEEN_VERSION = "last_seen_version"
+private const val SHORT_CHANGELOG_ASSET = "CHANGELOG_SHORT.md"
 
 data class CurrentLessonStatus(
     val isOngoing: Boolean = false,
@@ -3460,9 +3519,14 @@ fun SettingsScreen(
                     )
                     Column {
                         Text(
-                            text = "TimeSync Companion v1.0.0",
+                            text = "О приложении",
                             style = MaterialTheme.typography.labelLarge,
                             fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "TimeSync Companion ${AppVersion.name} (сборка ${AppVersion.code})",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Text(
                             text = "Material 3 • Jetpack Glance • SQLite Offline Sync",
