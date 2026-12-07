@@ -11,3 +11,5 @@ captures
 *.apk
 *.aab
 .kotlin
+
+/app/release.keystore

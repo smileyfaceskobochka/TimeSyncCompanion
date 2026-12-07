@@ -59,10 +59,14 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("release.keystore")
-            storePassword = "REDACTED"
-            keyAlias = "timesync"
-            keyPassword = "REDACTED"
+            // The keystore is never committed. Locally, point KEYSTORE_PATH at the
+            // preserved key; in CI the release workflow decodes KEYSTORE_BASE64.
+            val keystorePath = System.getenv("KEYSTORE_PATH")
+                ?: rootProject.file("app/release.keystore").absolutePath
+            storeFile = file(keystorePath)
+            storePassword = System.getenv("KEYSTORE_PASSWORD")
+            keyAlias = System.getenv("KEY_ALIAS")
+            keyPassword = System.getenv("KEY_PASSWORD")
         }
     }
 
