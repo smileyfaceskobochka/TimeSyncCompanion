@@ -12,9 +12,9 @@ val versionProperties = Properties().apply {
     rootProject.file("version.properties").inputStream().use { load(it) }
 }
 
-/** CI may override the file through environment variables (see task 36). */
+/** `version.properties` is the only source; the release job rewrites it before building. */
 fun versionSetting(name: String): String =
-    System.getenv(name) ?: versionProperties.getProperty(name)
+    versionProperties.getProperty(name)
         ?: error("$name is missing from version.properties")
 
 val generateChangelogAsset = tasks.register<Copy>("generateChangelogAsset") {
